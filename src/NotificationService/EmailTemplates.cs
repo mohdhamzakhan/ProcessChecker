@@ -219,17 +219,17 @@ public static class EmailTemplates
         void Add(string kind, string subject, EmailTemplateDto t) { t.Kind = kind; list.Add((kind, subject, t)); }
         List<TemplateDetail> Rows(params (string, string)[] r) => r.Select(x => new TemplateDetail(x.Item1, x.Item2)).ToList();
 
-        Add("task", "Task assigned: Trip to Pune", new()
+        Add("task", "Task assigned: Trip to Ahmedabad", new()
         {
-            Title = "Trip to Pune",
+            Title = "Trip to Ahmedabad",
             Intro = "A task has been assigned to you.",
             Details = Rows(("Process", "Domestic travel"), ("Step", "Trip details"), ("Due", "20 Oct 2026, 5:00 PM"), ("Assigned by", "manager@company.com")),
             ButtonLabel = "Open the task",
             ButtonUrl = open
         });
-        Add("approval", "Approval needed: Trip to Pune", new()
+        Add("approval", "Approval needed: Trip to Ahmedabad", new()
         {
-            Title = "Trip to Pune",
+            Title = "Trip to Ahmedabad",
             Intro = "Your approval is needed on this request.",
             Details = Rows(("Process", "Domestic travel"), ("Step", "Manager approval"), ("Requested by", "test.employee@company.com"), ("Please decide by", "18 Oct 2026, 5:00 PM")),
             ButtonLabel = "Review and decide",
@@ -243,8 +243,8 @@ public static class EmailTemplates
             Items = new()
             {
                 new("Trip to Delhi", "Director approval · Domestic travel", "Due 15 Oct 2026, 10:00 AM", open, "Overdue"),
-                new("Trip to Pune", "Trip details · Domestic travel", "Due 20 Oct 2026, 5:00 PM", open),
-                new("Trip to Goa", "Upload the travel ticket · Domestic travel", null, open),
+                new("Trip to Ahmedabad", "Trip details · Domestic travel", "Due 20 Oct 2026, 5:00 PM", open),
+                new("Trip to Gurugram", "Upload the travel ticket · Domestic travel", null, open),
             },
             ButtonLabel = "Open My Tasks",
             ButtonUrl = open
@@ -274,58 +274,58 @@ public static class EmailTemplates
             ButtonLabel = "Open the request",
             ButtonUrl = open
         });
-        Add("completed", "Completed: Trip to Pune", new()
+        Add("completed", "Completed: Trip to Ahmedabad", new()
         {
-            Title = "Trip to Pune",
+            Title = "Trip to Ahmedabad",
             Intro = "This request has been completed.",
             Message = "Your trip request has finished.",
             Details = Rows(("Process", "Domestic travel"), ("Result", "Completed"), ("Started", "17 Oct 2026, 9:10 AM"), ("Finished", "19 Oct 2026, 4:45 PM")),
             ButtonLabel = "Open the request",
             ButtonUrl = open
         });
-        Add("rejected", "Rejected: Trip to Dubai", new()
+        Add("rejected", "Rejected: Trip to Japan", new()
         {
-            Title = "Trip to Dubai",
+            Title = "Trip to Japan",
             Intro = "This request was rejected.",
-            Details = Rows(("Process", "Domestic travel"), ("Result", "Rejected"), ("Reason", "Only domestic travel is handled by this process (Dubai).")),
+            Details = Rows(("Process", "Domestic travel"), ("Result", "Rejected"), ("Reason", "Only domestic travel is handled by this process (Japan).")),
             ButtonLabel = "Open the request",
             ButtonUrl = open
         });
-        Add("cancelled", "Cancelled: Trip to Goa", new()
+        Add("cancelled", "Cancelled: Trip to Gurugram", new()
         {
-            Title = "Trip to Goa",
+            Title = "Trip to Gurugram",
             Intro = "This request was cancelled.",
             Details = Rows(("Process", "Domestic travel"), ("Result", "Cancelled")),
             ButtonLabel = "Open the request",
             ButtonUrl = open
         });
-        Add("observer", "You are observing: Trip to Pune", new()
+        Add("observer", "You are observing: Trip to Ahmedabad", new()
         {
-            Title = "Trip to Pune",
+            Title = "Trip to Ahmedabad",
             Intro = "You have been added as an observer. You can follow this request, but you cannot act on it.",
             Details = Rows(("Process", "Domestic travel"), ("Added by", "manager@company.com")),
             ButtonLabel = "Open the request",
             ButtonUrl = open
         });
-        Add("file", "New file uploaded: Trip to Pune", new()
+        Add("file", "New file uploaded: Trip to Ahmedabad", new()
         {
-            Title = "Trip to Pune",
+            Title = "Trip to Ahmedabad",
             Intro = "A new file was added to this request.",
             Message = "A new file was added to your trip request.",
             Details = Rows(("Process", "Domestic travel"), ("Step", "Upload the travel ticket"), ("File", "ticket.pdf"), ("Added by", "booking@company.com")),
             ButtonLabel = "Open the request",
             ButtonUrl = open
         });
-        Add("dispatch", "Bookings for Test Employee (Pune)", new()
+        Add("dispatch", "Bookings for Test Employee (Ahmedabad)", new()
         {
-            Title = "Trip to Pune",
+            Title = "Trip to Ahmedabad",
             Intro = "Please find the details of this request below.",
-            Details = Rows(("DESTINATION", "Pune"), ("EMPLOYEE_NAME", "Test Employee"), ("START_DATE", "2026-10-25"), ("DAYS", "3")),
+            Details = Rows(("DESTINATION", "Ahmedabad"), ("EMPLOYEE_NAME", "Test Employee"), ("START_DATE", "2026-10-25"), ("DAYS", "3")),
             Note = "Attached: ticket.pdf, hotel-voucher.pdf"
         });
-        Add("success", "Your trip to Pune is booked", new()
+        Add("success", "Your trip to Ahmedabad is booked", new()
         {
-            Title = "Your trip to Pune is booked",
+            Title = "Your trip to Ahmedabad is booked",
             Message = "Hello Test Employee,\n\nYour bookings are done.\nReport: https://server.example/Document/PrintReport/1001"
         });
         Add("warning", "Please check your trip details", new()

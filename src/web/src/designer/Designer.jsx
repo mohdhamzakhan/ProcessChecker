@@ -1,4 +1,4 @@
-﻿import { Fragment, useEffect, useMemo, useState,useRef } from "react";
+﻿import { Fragment, useEffect, useMemo, useState, useRef } from "react";
 import { createPortal } from "react-dom";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { api } from "../api";
@@ -10,14 +10,14 @@ import { LinksProps, ProcessProps, StepProps } from "./Props";
 import {
     STEP_GROUPS, STEP_ORDER, STEP_TYPES, allIssues, blankState, buildTree, condSummary, countInside,
     fromDefinition, insertStep, laneSize, locate, moveStep, newStep, removeStep, shiftStep,
-    slugKey, stepIssues, toDefinition, uid, unique, laneDefs
+    slugKey, stepIssues, uid, unique, laneDefs
 } from "./model";
 import "./designer.css";
 
 function summary(st) {
     switch (st.type) {
         case "Form": return `${st.fields.length} field${st.fields.length === 1 ? "" : "s"}${st.allowUpload ? " + attachment" : ""}${st.assignees?.length ? ` · for ${st.assignees.length}` : ""}`;
-        case "Approval": return st.approvers.length ? st.approvers.join(", ") : "No approvers yet";
+        case "Approval": return st.approvers.length ? `${st.approvers.join(", ")}${st.requireAll ? " (all must approve)" : ""}` : "No approvers yet";
         case "Dispatch":
         case "Notify": return st.sendTo ? `To ${st.sendTo}` : "No recipient yet";
         case "Upload": return st.assignees?.length ? `For ${st.assignees.join(", ")}` : "Waits for a file";
@@ -25,13 +25,11 @@ function summary(st) {
         case "Link": return st.url || "No address yet";
         case "Decision": return st.condition?.conditions?.length ? `If ${condSummary(st.condition)}` : "No condition yet";
         case "End": return `${st.outcome || "Completed"}${st.reason ? ` · ${st.reason}` : ""}`;
-        case "Approval": return st.approvers.length ? `${st.approvers.join(", ")}${st.requireAll ? " (all must approve)" : ""}` : "No approvers yet";
         case "Parallel": return `${(st.lanes || []).length} paths at the same time`;
         default: return "";
     }
 }
 
-/** The + between two steps; also a drop target. lane = null (main flow) or { of, path }. */
 /** The + between two steps; also a drop target. lane = null (main flow) or { of, path }. */
 function Connector({ id, lane, index, ctx, tail = false }) {
     const open = ctx.menuAt === id;
@@ -134,53 +132,6 @@ function Lane({ nodes, lane, ctx }) {
 
             {!endsHere && (
                 <Connector id={`${key}:${nodes.length}`} lane={lane} index={nodes.length} ctx={ctx} tail={!!lane} />
-            )}
-        </>
-    );
-}
-
-function Lane({ nodes, lane, ctx }) {
-    const key = lane ? `${lane.of}:${lane.path}` : "root";
-    const owner = lane ? ctx.steps.find((x) => x.uid === lane.of) : null;
-    return (
-        <>
-            {nodes.map((n, i) => {
-                const prevNode = i > 0 ? nodes[i - 1] : null;
-                const nextNode = i < nodes.length - 1 ? nodes[i + 1] : null;
-                const isAfterEnd = prevNode && prevNode.step.type === "End";
-
-                // Prevent moving up if it's the first item OR if it's an End step
-                const cannotMoveUp = i === 0 || n.step.type === "End";
-
-                // Prevent moving down if it's the last item OR if the next step is an End step
-                const cannotMoveDown = i === nodes.length - 1 || (nextNode && nextNode.step.type === "End");
-
-                return (
-                    <Fragment key={n.step.uid}>
-                        {!isAfterEnd && <Connector id={`${key}:${i}`} lane={lane} index={i} ctx={ctx} />}
-                        <NodeView
-                            n={n}
-                            first={cannotMoveUp}
-                            last={cannotMoveDown}
-                            ctx={ctx}
-                        />
-                    </Fragment>
-                );
-            })}
-
-            {(!nodes.length || nodes[nodes.length - 1].step.type !== "End") && (
-                <Connector id={`${key}:${nodes.length}`} lane={lane} index={nodes.length} ctx={ctx} />
-            )}
-
-            {lane && nodes.length === 0 && (
-                <div className="laneempty">
-                    <small className="muted">No steps on this path</small>
-                    {owner?.type === "Decision" && (
-                        <button type="button" className="secondary" onClick={() => ctx.addStep("End", lane, 0)}>
-                            <Icon name="stop" size={13} />End the request here
-                        </button>
-                    )}
-                </div>
             )}
         </>
     );
