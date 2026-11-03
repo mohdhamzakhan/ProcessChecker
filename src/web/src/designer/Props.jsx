@@ -9,6 +9,7 @@ import Icon from "./Icon";
 import UserPicker from "../UserPicker";
 import { buildLink } from "../links";
 import { useDialogs } from "../Dialogs";
+import { DynamicForm } from "../ui";
 
 const queryHint = (type) =>
     type === "Json" ? "JSONPath, for example $.requests[?(@.status=='new')]"
@@ -185,23 +186,14 @@ function TestQuery({ connection, schema, query, onColumns }) {
 }
 
 // ---------------------------------------------------------------- form builder
-function FormPreview({ fields, allowUpload }) {
+function FormPreview({ fields, allowUpload, departments }) {
     if (!fields.length) return null;
+    const shown = fields.map((f) =>
+        f.type === "department" ? { ...f, type: "select", options: (departments || []).filter(Boolean) } : f);
     return (
         <details className="preview">
             <summary>Preview the form</summary>
-            <div className="form">
-                {fields.map((f) => (
-                    <label key={f.uid}>
-                        <span>{f.label || f.name}{f.required && " *"}</span>
-                        {f.type === "textarea" ? <textarea rows={2} disabled />
-                            : f.type === "select" ? <select disabled><option>{f.options.filter(Boolean)[0] || "Select"}</option></select>
-                                : f.type === "checkbox" ? <input type="checkbox" disabled />
-                                    : <input disabled type={f.type === "number" ? "number" : f.type === "date" ? "date" : "text"} />}
-                    </label>
-                ))}
-                {allowUpload && <label><span>Attachment</span><input type="file" disabled /></label>}
-            </div>
+            <DynamicForm fields={shown} allowUpload={allowUpload} preview />
         </details>
     );
 }
@@ -273,24 +265,52 @@ function FieldBuilder({ fields, onChange }) {
                             </div>
                             {open === f.uid && (
                                 <div className="fbody">
-                                    <label><span>Label (what the person sees)</span>
+                                    <label><span>{f.type === "heading" ? "Title" : "Label (what the person sees)"}</span>
                                         <input value={f.label} onChange={(e) => setLabel(f, e.target.value)} /></label>
                                     <label><span>Type</span>
                                         <select value={f.type} onChange={(e) => setType(f, e.target.value)}>
                                             {FIELD_ORDER.map((t) => <option key={t} value={t}>{FIELD_TYPES[t].label}</option>)}
                                         </select></label>
-                                    <label className="inline">
-                                        <input type="checkbox" checked={f.required} onChange={(e) => patch(f.uid, { required: e.target.checked })} />
-                                        Required
-                                    </label>
+                                    <label><span>Help text (optional, shown under the field)</span>
+                                        <input value={f.help || ""} onChange={(e) => patch(f.uid, { help: e.target.value })} /></label>
+                                    {["text", "textarea", "number"].includes(f.type) && (
+                                        <label><span>Hint inside the box (optional)</span>
+                                            <input value={f.placeholder || ""} onChange={(e) => patch(f.uid, { placeholder: e.target.value })} /></label>
+                                    )}
+                                    {f.type !== "heading" && f.type !== "daterange" && (
+                                        <label><span>Width</span>
+                                            <select value={f.width || "full"} onChange={(e) => patch(f.uid, { width: e.target.value })}>
+                                                <option value="full">Full width</option>
+                                                <option value="half">Half width (two fields side by side)</option>
+                                            </select></label>
+                                    )}
+                                    {f.type !== "heading" && (
+                                        <label className="inline">
+                                            <input type="checkbox" checked={f.required} onChange={(e) => patch(f.uid, { required: e.target.checked })} />
+                                            Required
+                                        </label>
+                                    )}
                                     {f.type === "select" && (
                                         <label><span>Options (one per line)</span>
                                             <textarea rows={4} value={f.options.join("\n")}
                                                 onChange={(e) => patch(f.uid, { options: e.target.value.split("\n") })} /></label>
                                     )}
-                                    <label><span>Field name (used as <code>{`{{${f.name || "name"}}}`}</code>)</span>
-                                        <input value={f.name}
-                                            onChange={(e) => patch(f.uid, { name: e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, "_"), nameAuto: false })} /></label>
+                                    {f.type === "department" && (
+                                        <p className="muted small">
+                                            The choices are the departments listed on the Start panel, and the field is named there too.
+                                            Approval steps can then choose their approvers by this department.
+                                        </p>
+                                    )}
+                                    {f.type === "daterange" && (
+                                        <p className="muted small">
+                                            Creates <code>{`{{${f.name}_from}}`}</code>, <code>{`{{${f.name}_to}}`}</code> and <code>{`{{${f.name}_days}}`}</code>.
+                                        </p>
+                                    )}
+                                    {f.type !== "department" && f.type !== "heading" && (
+                                        <label><span>Field name (used as <code>{`{{${f.name || "name"}}}`}</code>)</span>
+                                            <input value={f.name}
+                                                onChange={(e) => patch(f.uid, { name: e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, "_"), nameAuto: false })} /></label>
+                                    )}
                                 </div>
                             )}
                         </div>
@@ -466,7 +486,7 @@ function NotifyEditor({ state, change, fields }) {
         </div>
     );
 }
-export function ProcessProps({ state, change, connections, dirty }) {
+export function ProcessProps({ state, change, connections, dirty, onSelect }) {
     const t = state.trigger;
     const fields = availableFields(state, state.steps.length);
     const setT = (patch) => change((s) => ({ ...s, trigger: { ...s.trigger, ...patch } }));
@@ -560,6 +580,8 @@ export function ProcessProps({ state, change, connections, dirty }) {
                         <ApplyRequesters processKey={state.key} disabled={dirty} />}
                 </div>
                 <NotifyEditor state={state} change={change} fields={availableFields(state, state.steps.length)} />
+                <DepartmentsEditor state={state} change={change} />
+                <HierarchyView state={state} change={change} onSelect={onSelect} />
             </div>
             <LinksEditor links={state.links || []} fields={fields}
                 onChange={(links) => change((s) => ({ ...s, links }))} />
@@ -760,6 +782,167 @@ function LanesEditor({ step, steps, patch, change }) {
     );
 }
 
+function ApprovalEditor({ step, state, patch, fields }) {
+    const depts = state.departments || [];
+    const rows = step.deptRows || [];
+    const rowOf = (name) =>
+        rows.find((r) => r.department.toLowerCase() === name.toLowerCase()) || { department: name, approvers: [], skip: false };
+    const setRow = (name, p) => {
+        const next = { ...rowOf(name), ...p, department: name };
+        patch({ deptRows: [...rows.filter((r) => r.department.toLowerCase() !== name.toLowerCase()), next] });
+    };
+
+    return (
+        <>
+            <div className="small" style={{ fontWeight: 700 }}>Who approves?</div>
+            <label className="inline">
+                <input type="radio" checked={!step.byDept} onChange={() => patch({ byDept: false })} />
+                The same people for every department
+            </label>
+            <label className="inline">
+                <input type="radio" checked={!!step.byDept} onChange={() => patch({ byDept: true })} />
+                Different people for each department
+            </label>
+
+            {!step.byDept && <UserPicker value={step.approvers} onChange={(a) => patch({ approvers: a })} fields={fields} />}
+
+            {step.byDept && (depts.length === 0 ? (
+                <div className="warnbar">List the departments first: click <b>Start</b> in the flow, then use “Departments”.</div>
+            ) : (
+                <>
+                    <p className="muted small" style={{ margin: 0 }}>
+                        The department is read from the field <code>{state.deptField || "department"}</code>.
+                    </p>
+                    {depts.map((d) => {
+                        const r = rowOf(d);
+                        return (
+                            <div key={d} className="drow">
+                                <b>{d}</b>
+                                {r.skip
+                                    ? <p className="muted small" style={{ margin: 0 }}>No approval is needed for this department at this level.</p>
+                                    : <UserPicker value={r.approvers} fields={fields} placeholder={`Approvers for ${d}…`}
+                                        onChange={(a) => setRow(d, { approvers: a })} />}
+                                <label className="inline">
+                                    <input type="checkbox" checked={r.skip} onChange={(e) => setRow(d, { skip: e.target.checked })} />
+                                    Skip this level for {d}
+                                </label>
+                            </div>
+                        );
+                    })}
+                    <div className="drow">
+                        <b>All other departments</b>
+                        <UserPicker value={step.approvers} fields={fields} placeholder="Used for a department with no entry above…"
+                            onChange={(a) => patch({ approvers: a })} />
+                        <small className="muted">Leave empty only if every department above is filled in. It is also used when the department is unknown.</small>
+                    </div>
+                </>
+            ))}
+
+            <label className="inline">
+                <input type="checkbox" checked={!!step.requireAll} onChange={(e) => patch({ requireAll: e.target.checked })} />
+                Every approver must approve
+            </label>
+            <p className="muted small">
+                Everyone listed gets an email.{" "}
+                {step.requireAll
+                    ? "The step finishes when all of them have approved. One rejection stops the request."
+                    : "One approval completes the step. One rejection stops the request."}
+            </p>
+        </>
+    );
+}
+
+function DepartmentsEditor({ state, change }) {
+    const list = state.departments || [];
+    const [text, setText] = useState("");
+
+    const add = (raw) => {
+        const have = new Set(list.map((x) => x.toLowerCase()));
+        const next = [...list];
+        raw.split(/[\n;,]+/).map((x) => x.trim()).filter(Boolean).forEach((x) => {
+            if (x.length <= 100 && !have.has(x.toLowerCase())) { have.add(x.toLowerCase()); next.push(x); }
+        });
+        change((s) => ({ ...s, departments: next }));
+        setText("");
+    };
+    const remove = (name) => change((s) => ({ ...s, departments: (s.departments || []).filter((x) => x !== name) }));
+
+    return (
+        <div className="sect">
+            <h5>Departments</h5>
+            <p className="muted small" style={{ margin: 0 }}>
+                List them once. A Department field in a form gets this list as its dropdown, and approval steps can have different approvers for each one.
+            </p>
+            <div className="chips-edit">
+                {list.map((d) => (
+                    <span key={d} className="chip">{d}<button type="button" className="x" onClick={() => remove(d)}>×</button></span>
+                ))}
+                <input value={text} placeholder="Add a department, press Enter"
+                    onChange={(e) => setText(e.target.value)}
+                    onKeyDown={(e) => {
+                        if (e.key === "Enter" || e.key === ",") { e.preventDefault(); if (text.trim()) add(text); }
+                        else if (e.key === "Backspace" && !text && list.length) remove(list[list.length - 1]);
+                    }}
+                    onBlur={() => text.trim() && add(text)} />
+            </div>
+            <label><span>Name of the field that holds the department</span>
+                <input value={state.deptField || ""}
+                    onChange={(e) => change((s) => ({ ...s, deptField: e.target.value.replace(/[^\w.\-]/g, "") }))} /></label>
+            <p className="muted small" style={{ margin: 0 }}>
+                The Department form field uses this name. If the department comes from your database instead, type the column name here (for example DEPARTMENT).
+                Removing a department also removes its approvers; to rename one, add the new name and set its approvers again.
+            </p>
+        </div>
+    );
+}
+
+function HierarchyView({ state, change, onSelect }) {
+    const depts = state.departments || [];
+    const levels = state.steps.filter((s) => s.type === "Approval");
+    const names = (list) => list.map((a) => (a.startsWith("group:") ? `${a.slice(6)} (group)` : a)).join(", ");
+
+    const chain = (d) => levels.map((s) => {
+        if (!s.byDept) return { s, text: names(s.approvers), tag: "same for all" };
+        const r = (s.deptRows || []).find((x) => x.department.toLowerCase() === d.toLowerCase());
+        if (r?.skip) return { s, tag: "skipped", skip: true };
+        if (r && r.approvers.length) return { s, text: names(r.approvers) };
+        if (s.approvers.length) return { s, text: names(s.approvers), tag: "other departments" };
+        return { s, tag: "missing", miss: true };
+    });
+
+    const addLevel = () => change((st) => {
+        const n = st.steps.filter((x) => x.type === "Approval").length + 1;
+        const step = { ...newStep("Approval", st.steps), name: `Level ${n} approval`, byDept: (st.departments || []).length > 0 };
+        return { ...st, steps: insertStep(st.steps, step, null, laneSize(st.steps, null)) };
+    });
+
+    return (
+        <div className="sect">
+            <h5>Approval levels by department</h5>
+            {levels.length === 0 && <p className="muted small" style={{ margin: 0 }}>No approval steps yet.</p>}
+            {levels.length > 0 && depts.length === 0 && (
+                <p className="muted small" style={{ margin: 0 }}>Add departments above to see the chain of approvals for each one.</p>
+            )}
+            {levels.length > 0 && depts.map((d) => (
+                <div key={d} className="hcard">
+                    <b>{d}</b>
+                    {chain(d).map((c, i) => (
+                        <div key={c.s.uid} className="hstep">
+                            <span className="hnum">{i + 1}</span>
+                            <div>
+                                <button type="button" className="link" onClick={() => onSelect?.(c.s.uid)}>{c.s.name}</button>
+                                {c.tag && <span className={`htag${c.skip ? " skip" : ""}${c.miss ? " miss" : ""}`}>{c.tag}</span>}
+                                <div className="muted small">{c.text || (c.skip ? "No approval needed" : c.miss ? "No approvers set" : "")}</div>
+                            </div>
+                        </div>
+                    ))}
+                </div>
+            ))}
+            <button type="button" className="secondary" onClick={addLevel}>+ Add an approval level</button>
+        </div>
+    );
+}
+
 export function StepProps({ step, index, state, change, connections }) {
     const patch = (p) => change((s) => ({ ...s, steps: s.steps.map((x) => (x.uid === step.uid ? { ...x, ...p } : x)) }));
     const fields = availableFields(state, index);
@@ -794,26 +977,11 @@ export function StepProps({ step, index, state, change, connections }) {
                             <input type="checkbox" checked={step.allowUpload} onChange={(e) => patch({ allowUpload: e.target.checked })} />
                             Let the person attach a file to this form
                         </label>
-                        <FormPreview fields={step.fields} allowUpload={step.allowUpload} />
+                        <FormPreview fields={step.fields} allowUpload={step.allowUpload} departments={state.departments} />
                     </>
                 )}
 
-                {step.type === "Approval" && (
-                    <>
-                        <label><span>Who can approve?</span></label>
-                        <UserPicker value={step.approvers} onChange={(a) => patch({ approvers: a })} fields={fields} />
-                        <label className="inline">
-                            <input type="checkbox" checked={!!step.requireAll} onChange={(e) => patch({ requireAll: e.target.checked })} />
-                            Every approver must approve
-                        </label>
-                        <p className="muted small">
-                            Everyone listed gets an email.{" "}
-                            {step.requireAll
-                                ? "The step finishes when all of them have approved. One rejection stops the request."
-                                : "One approval completes the step. One rejection stops the request."}
-                        </p>
-                    </>
-                )}
+                {step.type === "Approval" && <ApprovalEditor step={step} state={state} patch={patch} fields={fields} />}
 
                 {(step.type === "Dispatch" || step.type === "Notify") && (
                     <>

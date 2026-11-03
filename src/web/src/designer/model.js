@@ -53,10 +53,14 @@ export const FIELD_TYPES = {
     textarea: { label: "Text area", icon: "align" },
     number: { label: "Number", icon: "hash" },
     date: { label: "Date", icon: "calendar" },
+    daterange: { label: "Date range", icon: "calendar" },
+    time: { label: "Time", icon: "clock" },
     select: { label: "Dropdown", icon: "dropdown" },
+    department: { label: "Department", icon: "users" },
     checkbox: { label: "Checkbox", icon: "checksq" },
+    heading: { label: "Section title", icon: "menu" },
 };
-export const FIELD_ORDER = ["text", "textarea", "number", "date", "select", "checkbox"];
+export const FIELD_ORDER = ["text", "textarea", "number", "date", "daterange", "time", "select", "department", "checkbox", "heading"];
 
 export const slugKey = (s) =>
     (s || "").toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60);
@@ -76,8 +80,9 @@ export function newField(type, fields = []) {
     const taken = new Set(fields.map((f) => f.name));
     return {
         uid: uid(), type, label: meta.label, name: unique(slugName(meta.label), taken, "_"),
-        nameAuto: true, required: false,
+        nameAuto: true, required: type === "department",
         options: type === "select" ? ["Option 1", "Option 2"] : [],
+        width: "full", help: "", placeholder: "",
     };
 }
 
@@ -93,6 +98,7 @@ export function newStep(type, steps) {
         branch: null,
         condition: { match: "all", conditions: type === "Decision" ? [{ uid: uid(), field: "", op: "gt", value: "" }] : [] },
         requireAll: false,
+        byDept: false, deptRows: [],
         outcome: "Completed", reason: "",
         dueN: "", dueUnit: "days", remN: "", remUnit: "days",
         attachFiles: false, attachFrom: [],
@@ -110,6 +116,8 @@ export const blankState = () => ({
     trigger: { type: "Manual", connection: "", schema: "", query: "", keyColumn: "", everyMinutes: 5 },
     triggerColumns: [],
     steps: [],
+    departments: [],
+    deptField: "department",
     links: [],
     observers: [],
     requesters: [],
@@ -172,6 +180,7 @@ function fromDefinitionBase(def) {
             fields: (s.fields || []).map((f) => ({
                 uid: uid(), name: f.name, label: f.label || f.name, type: f.type || "text",
                 required: !!f.required, options: f.options || [], nameAuto: false,
+                width: f.width || "full", help: f.help || "", placeholder: f.placeholder || "",
             })),
         })),
         links: (def.links || []).map((l) => ({ uid: uid(), label: l.label || "", url: l.url || "" })),
@@ -205,10 +214,18 @@ function toDefinitionBase(s) {
                 return {
                     ...base, allowUpload: !!st.allowUpload,
                     assignees: st.assignees,
-                    fields: st.fields.map((f) => ({
-                        name: f.name, label: f.label, type: f.type, required: !!f.required,
-                        options: f.type === "select" ? f.options.map((o) => o.trim()).filter(Boolean) : [],
-                    })),
+                    fields: st.fields.map((f) => {
+                        const dept = f.type === "department";
+                        return {
+                            name: dept ? (s.deptField || "department").trim() : f.name,
+                            label: f.label, type: dept ? "select" : f.type, required: !!f.required,
+                            options: dept ? (s.departments || []).map((x) => x.trim()).filter(Boolean)
+                                : f.type === "select" ? f.options.map((o) => o.trim()).filter(Boolean) : [],
+                            width: f.width === "half" ? "half" : undefined,
+                            help: f.help?.trim() || undefined,
+                            placeholder: f.placeholder?.trim() || undefined,
+                        };
+                    }),
                 };
             case "Dispatch":
             case "Notify":
@@ -244,6 +261,7 @@ const normCond = (c) => ({
 export function fromDefinition(def) {
     const base = fromDefinitionBase(def);
     const byKey = Object.fromEntries(base.steps.map((x) => [x.key, x.uid]));
+    const deptName = (def.departmentField || "").trim().toLowerCase();
     const steps = base.steps.map((x, i) => {
         const raw = (def.steps || [])[i] || {};
         const b = raw.branch && byKey[raw.branch.of] ? { of: byKey[raw.branch.of], path: raw.branch.path || "then" } : null;
@@ -258,11 +276,15 @@ export function fromDefinition(def) {
             escTo: e?.to || [], escMessage: e?.message || "",
             attachFiles: !!raw.attachFiles, attachFrom: raw.attachFrom || [],
             lanes: (raw.lanes || []).map((l) => ({ id: l.id, name: l.name })),
+            byDept: (raw.byDepartment || []).length > 0,
+            deptRows: (raw.byDepartment || []).map((r) => ({ department: r.department, approvers: r.approvers || [], skip: !!r.skip })),
+            fields: (x.fields || []).map((f) =>
+                deptName && f.type === "select" && f.name.toLowerCase() === deptName ? { ...f, type: "department", options: [] } : f),
             emailStyle: raw.emailStyle || "",
             buttonLabel: raw.buttonLabel || "",
         };
     });
-    return { ...base, steps, notify: parseNotify(def.notifications) };
+    return { ...base, steps, notify: parseNotify(def.notifications), departments: def.departments || [], deptField: def.departmentField || "department" };
 }
 
 export function toDefinition(s) {
@@ -300,9 +322,20 @@ export function toDefinition(s) {
             extra.emailStyle = st.emailStyle || undefined;
             extra.buttonLabel = st.buttonLabel?.trim() || undefined;
         }
+        if (st.type === "Approval" && st.byDept) {
+            const depts = (s.departments || []).map((x) => x.trim()).filter(Boolean);
+            extra.departmentField = (s.deptField || "department").trim();
+            extra.byDepartment = depts.flatMap((d) => {
+                const r = (st.deptRows || []).find((x) => x.department.toLowerCase() === d.toLowerCase());
+                return r && (r.skip || r.approvers.length)
+                    ? [{ department: d, approvers: r.skip ? [] : r.approvers, skip: !!r.skip }] : [];
+            });
+        }
         return { ...out, ...extra };
     });
     def.notifications = buildNotifications(s.notify);
+    const depts = (s.departments || []).map((x) => x.trim()).filter(Boolean);
+    if (depts.length) { def.departments = depts; def.departmentField = (s.deptField || "department").trim(); }
     return def;
 }
 /** Values collected before step `index`: usable as {{name}} in later steps. */
@@ -314,7 +347,14 @@ export function availableFields(state, index) {
     if (state.trigger.type === "DatabasePoll")
         state.triggerColumns.forEach((c) => add(c, c, "Trigger"));
     state.steps.slice(0, index).forEach((s) => {
-        if (s.type === "Form") s.fields.forEach((f) => add(f.name, f.label, s.name, f.type));
+        if (s.type === "Form") s.fields.forEach((f) => {
+            if (f.type === "heading") return;
+            if (f.type === "daterange") {
+                add(`${f.name}_from`, `${f.label} (from)`, s.name, "date");
+                add(`${f.name}_to`, `${f.label} (to)`, s.name, "date");
+                add(`${f.name}_days`, `${f.label} (days)`, s.name, "number");
+            } else add(f.type === "department" ? (state.deptField || "department") : f.name, f.label, s.name, f.type);
+        });
         if (s.type === "DataFetch") (s.columns || []).forEach((c) => add(c, c, s.name));
     });
     return [...seen.values()];
@@ -331,7 +371,7 @@ export const isPlaceholder = (t) => PLACE.test(t);
 const recipients = (s) => (s || "").split(/[;,]/).map((x) => x.trim()).filter(Boolean);
 const recipientOk = (t) => EMAIL.test(t) || t.includes("{{");
 
-export function stepIssues(st, all) {
+export function stepIssues(st, all, depts = []) {
     const out = [];
     if (!st.name.trim()) out.push("Give this step a name.");
     if (!KEY.test(st.key)) out.push("The step key may only contain a-z, 0-9 and '-'.");
@@ -371,6 +411,7 @@ export function stepIssues(st, all) {
             const names = new Set();
             for (const f of st.fields) {
                 const label = f.label || f.name || "A field";
+                if (f.type === "heading") { if (!(f.label || "").trim()) out.push("A section title needs some text."); continue; }
                 if (!f.name || !/^[\w.\-]+$/.test(f.name)) out.push(`"${label}" needs a valid field name.`);
                 else if (names.has(f.name)) out.push(`Two fields share the name "${f.name}".`);
                 else names.add(f.name);
@@ -379,9 +420,19 @@ export function stepIssues(st, all) {
             }
             break;
         }
-        case "Approval":
-            if (st.approvers.length === 0) out.push("Add at least one approver.");
+        case "Approval": {
+            if (st.byDept) {
+                if (!depts.length) out.push("List the departments first (click Start, then Departments).");
+                else if (st.approvers.length === 0) {
+                    const miss = depts.filter((d) => {
+                        const r = (st.deptRows || []).find((x) => x.department.toLowerCase() === d.toLowerCase());
+                        return !(r && (r.skip || r.approvers.length));
+                    });
+                    if (miss.length) out.push(`No approvers for ${miss.join(", ")}. Add them, or fill in “All other departments”.`);
+                }
+            } else if (st.approvers.length === 0) out.push("Add at least one approver.");
             break;
+        }
         case "Dispatch":
         case "Notify": {
             const to = recipients(st.sendTo);
@@ -444,6 +495,17 @@ export function allIssues(state) {
         const bad = r.to.filter((x) => !isIdentity(x));
         if (bad.length) p(`Emails ${label}: not an email, group or {{field}}: ${bad.join(", ")}.`);
     });
+    const deptFields = state.steps.filter((s) => s.type === "Form").flatMap((s) => s.fields.filter((f) => f.type === "department"));
+    if (deptFields.length > 1) p("Only one Department field is allowed in a process.");
+    if (deptFields.length > 0 && (state.departments || []).length === 0) p("A Department field needs the list of departments (Start panel, Departments).");
+    if (!/^[\w.\-]+$/.test((state.deptField || "department").trim())) p("The department field name is not valid.");
+    state.steps.forEach((s, i) => {
+        if (s.type === "Approval" && s.byDept && state.trigger.type !== "DatabasePoll") {
+            const have = availableFields(state, i).map((f) => f.name.toLowerCase());
+            if (!have.includes((state.deptField || "department").trim().toLowerCase()))
+                out.push({ scope: s.uid, text: `${s.name}: approvals by department need the department. Add a Department field to a form before this step.` });
+        }
+    });
     if (state.steps.length === 0) p("Add at least one step.");
     (state.links || []).forEach((l, n) => {
         const u = l.url.trim();
@@ -452,7 +514,7 @@ export function allIssues(state) {
             p(`Link ${n + 1}: the address must start with http:// or https:// and a fixed server name.`);
     });
     state.steps.forEach((s) =>
-        stepIssues(s, state.steps).forEach((text) => out.push({ scope: s.uid, text: `${s.name || "Step"}: ${text}` })));
+        stepIssues(s, state.steps, state.departments).forEach((text) => out.push({ scope: s.uid, text: `${s.name || "Step"}: ${text}` })));
     laneProblems(buildTree(state.steps), out);
     return out;
 }

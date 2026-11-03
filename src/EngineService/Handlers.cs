@@ -7,13 +7,14 @@ using ProcessChecker.Contracts;
 
 namespace EngineService;
 
-public enum StepOutcome { Waiting, Completed, Rejected, Failed, Ended }
+public enum StepOutcome { Waiting, Completed, Rejected, Failed, Ended, Skipped }
 
 public record StepResult(StepOutcome Outcome, object? Output = null, string? Error = null, string? EndStatus = null)
 {
     public static StepResult Wait(object? output = null) => new(StepOutcome.Waiting, output);
     public static StepResult Done(object? output = null) => new(StepOutcome.Completed, output);
     public static StepResult Reject(object? output = null) => new(StepOutcome.Rejected, output);
+    public static StepResult Skip(string reason) => new(StepOutcome.Skipped, new { skipped = true, reason });
     public static StepResult Fail(string error) => new(StepOutcome.Failed, null, error);
     public static StepResult End(string status, object? output = null) => new(StepOutcome.Ended, output, null, status);
 }
@@ -57,7 +58,31 @@ public class ApprovalHandler : IStepHandler
 
     public async Task<StepResult> StartAsync(StepContext ctx, CancellationToken ct)
     {
-        var parsed = TaskMailer.Parse(ctx.Def.Approvers.Select(a => ctx.Data.Render(a)));
+        // approvers: the same for everybody, or chosen by the department
+        var source = ctx.Def.Approvers;
+        var dept = "";
+        if (ctx.Def.ByDepartment.Count > 0)
+        {
+            var field = string.IsNullOrWhiteSpace(ctx.Def.DepartmentField) ? "department" : ctx.Def.DepartmentField.Trim();
+            dept = (ctx.Data.GetString(field) ?? "").Trim();
+            var hit = ctx.Def.ByDepartment.FirstOrDefault(x =>
+                string.Equals((x.Department ?? "").Trim(), dept, StringComparison.OrdinalIgnoreCase));
+
+            if (hit != null)
+            {
+                if (hit.Skip)
+                    return StepResult.Skip($"No approval is needed at this level for the department '{dept}'.");
+                source = hit.Approvers;
+            }
+            else if (source.Count == 0)     // no entry for this department and nothing to fall back on
+            {
+                return StepResult.Fail(dept.Length == 0
+                    ? "The department of this request is not known, so the approvers could not be chosen."
+                    : $"No approvers are set for the department '{dept}'.");
+            }
+        }
+
+        var parsed = TaskMailer.Parse(source.Select(a => ctx.Data.Render(a)));
         if (parsed.Count == 0)
             return StepResult.Fail("No approvers could be resolved from the definition/data.");
 
@@ -73,6 +98,7 @@ public class ApprovalHandler : IStepHandler
             {
                 var due = ctx.Def.DueHours is > 0 ? DateTime.UtcNow.AddHours(ctx.Def.DueHours.Value) : (DateTime?)null;
                 var rows = new List<MailDetail> { new("Process", ctx.Instance.ProcessName), new("Step", ctx.Step.StepName) };
+                if (dept.Length > 0) rows.Add(new("Department", dept));
                 if (!string.IsNullOrWhiteSpace(ctx.Instance.StartedBy) && ctx.Instance.StartedBy != "system:poll")
                     rows.Add(new("Requested by", ctx.Instance.StartedBy));
                 if (due != null) rows.Add(new("Please decide by", _time.Format(due)));
@@ -94,7 +120,7 @@ public class ApprovalHandler : IStepHandler
             notifyError = ex.Message;      // never block: approvers can still act in the UI
             _log.LogWarning("Approval email failed for {Id}: {Msg}", ctx.Instance.Id, ex.Message);
         }
-        return StepResult.Wait(new { approvers, notifyError, away = awayNotes });
+        return StepResult.Wait(new { approvers, notifyError, away = awayNotes, department = dept.Length > 0 ? dept : null });
     }
 
     public Task<StepResult> ActAsync(StepContext ctx, StepAction a, CancellationToken ct)
@@ -145,12 +171,24 @@ public class ApprovalHandler : IStepHandler
 // ------------------------------------------------------------ Form
 public class FormHandler : IStepHandler
 {
+    private static readonly Regex TimeRx = new(@"^(?<h>[01]?\d|2[0-3]):(?<m>[0-5]\d)(:[0-5]\d)?$", RegexOptions.Compiled);
     private readonly TaskMailer _tasks;
     public FormHandler(TaskMailer tasks) => _tasks = tasks;
+
     public string Type => StepTypes.Form;
 
     public Task<StepResult> StartAsync(StepContext ctx, CancellationToken ct) =>
         _tasks.StartAssignedAsync(ctx, ct);
+
+    private static string Get(Dictionary<string, JsonElement> v, string key) =>
+        v.TryGetValue(key, out var el) ? DataBag.Text(el).Trim() : "";
+
+    private static bool TryDay(string text, out DateTime day)
+    {
+        var ok = DateTime.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.None, out var dt);
+        day = dt.Date;
+        return ok;
+    }
 
     public Task<StepResult> ActAsync(StepContext ctx, StepAction a, CancellationToken ct)
     {
@@ -164,9 +202,34 @@ public class FormHandler : IStepHandler
 
         foreach (var f in ctx.Def.Fields)
         {
+            if (f.Type == "heading") continue;
             var label = string.IsNullOrWhiteSpace(f.Label) ? f.Name : f.Label;
-            values.TryGetValue(f.Name, out var el);
-            var text = el.ValueKind == JsonValueKind.Undefined ? "" : DataBag.Text(el).Trim();
+
+            // date range: the form sends <name>_from and <name>_to; we save _from, _to, _days and the text "from to to"
+            if (f.Type == "daterange")
+            {
+                var fromText = Get(values, f.Name + "_from");
+                var toText = Get(values, f.Name + "_to");
+                if (fromText.Length == 0 && toText.Length == 0)
+                {
+                    if (f.Required) errors.Add($"{label}: choose the first and the last day.");
+                    else { clean[f.Name + "_from"] = ""; clean[f.Name + "_to"] = ""; clean[f.Name + "_days"] = ""; clean[f.Name] = ""; }
+                    continue;
+                }
+                if (fromText.Length == 0 || toText.Length == 0) { errors.Add($"{label}: give both the first and the last day."); continue; }
+                if (!TryDay(fromText, out var d1) || !TryDay(toText, out var d2)) { errors.Add($"{label}: the dates are not valid."); continue; }
+                if (d2 < d1) { errors.Add($"{label}: the last day cannot be before the first day."); continue; }
+
+                var from = d1.ToString("yyyy-MM-dd");
+                var to = d2.ToString("yyyy-MM-dd");
+                clean[f.Name + "_from"] = from;
+                clean[f.Name + "_to"] = to;
+                clean[f.Name + "_days"] = (d2 - d1).Days + 1;
+                clean[f.Name] = $"{from} to {to}";
+                continue;
+            }
+
+            var text = Get(values, f.Name);
 
             if (f.Type == "checkbox")
             {
@@ -192,9 +255,14 @@ public class FormHandler : IStepHandler
                     break;
 
                 case "date":
-                    if (DateTime.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.None, out var dt))
-                        clean[f.Name] = dt.ToString("yyyy-MM-dd");
+                    if (TryDay(text, out var day)) clean[f.Name] = day.ToString("yyyy-MM-dd");
                     else errors.Add($"{label} must be a valid date.");
+                    break;
+
+                case "time":
+                    var tm = TimeRx.Match(text);
+                    if (tm.Success) clean[f.Name] = $"{int.Parse(tm.Groups["h"].Value):00}:{tm.Groups["m"].Value}";
+                    else errors.Add($"{label} must be a time such as 14:30.");
                     break;
 
                 case "select":

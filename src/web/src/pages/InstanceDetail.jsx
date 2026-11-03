@@ -6,7 +6,7 @@ import { useDialogs } from "../Dialogs";
 import { buildLink } from "../links";
 import Icon from "../designer/Icon";
 import UserPicker from "../UserPicker";
-import { Badge, DueTag, DynamicForm, ErrorBox, FileLinks, SafeLink, Stepper, fmt } from "../ui";
+import { Badge, DueTag, DynamicForm, ErrorBox, FileLinks, SafeLink, Stepper, fmt, Answers } from "../ui";
 
 function AssignBar({ detail, step, isAdmin, onDone }) {
     const [edit, setEdit] = useState(false);
@@ -358,7 +358,7 @@ export default function InstanceDetail() {
             {(canManage || (detail.observers || []).length > 0) && (
                 <ObserversBar detail={detail} canEdit={canManage} onDone={(d) => setDetail(d)} />
             )}
-
+            <Answers steps={detail.steps} />
             <div className="panel">
                 <h3>Documents</h3>
                 {built.map((l, i) =>
@@ -417,6 +417,7 @@ export default function InstanceDetail() {
                                         ))}</div>
                                     )}
                                     {st.assignees && <div><small>Assigned to {st.assignees.join(", ")}</small></div>}
+                                    {st.output?.department && <div><small>Department: {st.output.department}</small></div>}
                                     {st.dueAt && st.status === "InProgress" && <div><DueTag dueAt={st.dueAt} /></div>}
                                     {st.escalatedAt && <div><small>Escalated {fmt(st.escalatedAt)}</small></div>}
                                     {st.error && <div className="ok-err">{st.error}</div>}

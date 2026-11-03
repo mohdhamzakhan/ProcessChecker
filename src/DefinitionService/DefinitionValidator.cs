@@ -44,6 +44,60 @@ public class DefinitionValidator
     private static void CheckRunIf(StepDefinition s, string p, List<string> errors) =>
         CheckConditions(s.RunIf, p, errors);
 
+    private static void CheckDepartments(ProcessDefinitionDto d, List<string> errors)
+    {
+        if (d.Departments.Count > 100) errors.Add("At most 100 departments are allowed.");
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var x in d.Departments)
+        {
+            var n = (x ?? "").Trim();
+            if (n.Length == 0 || n.Length > 100) errors.Add("A department name must be 1 to 100 characters.");
+            else if (!seen.Add(n)) errors.Add($"The department '{n}' is listed twice.");
+        }
+        if (!string.IsNullOrWhiteSpace(d.DepartmentField) && !CondField.IsMatch(d.DepartmentField.Trim()))
+            errors.Add("The department field name is not valid.");
+    }
+
+    private static void CheckApproval(StepDefinition s, string p, ProcessDefinitionDto d, List<string> errors)
+    {
+        foreach (var a in s.Approvers)
+            if (!AssigneeRegex.IsMatch(a.Trim()))
+                errors.Add(p + ": '" + a + "' is not an email address, a group or a {{field}} placeholder.");
+
+        if (s.ByDepartment.Count == 0)
+        {
+            if (s.Approvers.Count == 0) errors.Add($"{p}: at least one approver is required.");
+            return;
+        }
+
+        if (d.Departments.Count == 0) errors.Add($"{p}: list the departments of the process first.");
+        if (string.IsNullOrWhiteSpace(s.DepartmentField) || !CondField.IsMatch(s.DepartmentField.Trim()))
+            errors.Add($"{p}: the department field name is not valid.");
+
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var e in s.ByDepartment)
+        {
+            var name = (e.Department ?? "").Trim();
+            if (name.Length == 0) { errors.Add($"{p}: a department row has no department."); continue; }
+            if (!seen.Add(name)) errors.Add($"{p}: the department '{name}' appears twice.");
+            else if (d.Departments.Count > 0 && !d.Departments.Contains(name, StringComparer.OrdinalIgnoreCase))
+                errors.Add($"{p}: '{name}' is not one of the departments of the process.");
+            if (!e.Skip && e.Approvers.Count == 0)
+                errors.Add($"{p}: the department '{name}' needs approvers, or tick 'skip'.");
+            foreach (var a in e.Approvers)
+                if (!AssigneeRegex.IsMatch(a.Trim()))
+                    errors.Add(p + ": '" + a + "' is not an email address, a group or a {{field}} placeholder.");
+        }
+
+        // nothing to fall back on: every department must be covered
+        if (s.Approvers.Count == 0)
+        {
+            var missing = d.Departments.Where(x => !seen.Contains(x.Trim())).ToList();
+            if (missing.Count > 0)
+                errors.Add($"{p}: no approvers for {string.Join(", ", missing)}. Add them, or fill in 'all other departments'.");
+        }
+    }
+
     private static void CheckBranch(StepDefinition s, string p, List<StepDefinition> all, List<string> errors)
     {
         var b = s.Branch;
@@ -188,14 +242,11 @@ public class DefinitionValidator
             CheckEscalation(s, p, errors); 
             CheckEmailLook(s, p, errors);
             CheckSchedule(s, p, errors);
+            CheckDepartments(d, errors);
             switch (s.Type)
             {
                 case StepTypes.Approval:
-                    if (s.Approvers.Count == 0)
-                        errors.Add($"{p}: at least one approver is required.");
-                    foreach (var a in s.Approvers)
-                        if (!AssigneeRegex.IsMatch(a.Trim()))
-                            errors.Add(p + ": '" + a + "' is not an email address, a group or a {{field}} placeholder.");
+                    CheckApproval(s, p, d, errors);
                     break;
 
                 case StepTypes.Parallel:
@@ -293,6 +344,10 @@ public class DefinitionValidator
 
             if (f.Type == "select" && f.Options.Count == 0)
                 errors.Add($"{p}: select field '{f.Name}' needs options.");
+
+            if (f.Width is not (null or "" or "full" or "half")) errors.Add($"{p}: the width of '{f.Name}' must be full or half.");
+            if ((f.Help?.Length ?? 0) > 300) errors.Add($"{p}: the help text of '{f.Name}' is too long (300 characters).");
+            if ((f.Placeholder?.Length ?? 0) > 100) errors.Add($"{p}: the hint of '{f.Name}' is too long (100 characters).");
         }
     }
 }

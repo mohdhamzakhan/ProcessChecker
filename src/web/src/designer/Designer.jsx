@@ -17,7 +17,9 @@ import "./designer.css";
 function summary(st) {
     switch (st.type) {
         case "Form": return `${st.fields.length} field${st.fields.length === 1 ? "" : "s"}${st.allowUpload ? " + attachment" : ""}${st.assignees?.length ? ` · for ${st.assignees.length}` : ""}`;
-        case "Approval": return st.approvers.length ? `${st.approvers.join(", ")}${st.requireAll ? " (all must approve)" : ""}` : "No approvers yet";
+        case "Approval": return st.byDept
+            ? `Approvers by department${st.requireAll ? " (all must approve)" : ""}`
+            : (st.approvers.length ? `${st.approvers.join(", ")}${st.requireAll ? " (all must approve)" : ""}` : "No approvers yet");
         case "Dispatch":
         case "Notify": return st.sendTo ? `To ${st.sendTo}` : "No recipient yet";
         case "Upload": return st.assignees?.length ? `For ${st.assignees.join(", ")}` : "Waits for a file";
@@ -140,7 +142,7 @@ function Lane({ nodes, lane, ctx }) {
 function NodeView({ n, first, last, ctx }) {
     const st = n.step;
     const m = STEP_TYPES[st.type];
-    const bad = stepIssues(st, ctx.steps).length > 0;
+    const bad = stepIssues(st, ctx.steps, ctx.depts).length > 0;
     const number = ctx.steps.findIndex((x) => x.uid === st.uid) + 1;
 
     const card = (
@@ -488,7 +490,7 @@ export default function Designer() {
                         <StepProps key={selectedStep.uid} step={selectedStep} index={stepIndex} state={state}
                             change={change} connections={connections} />
                     ) : (
-                        <ProcessProps state={state} change={change} connections={connections} dirty={dirty} />
+                                <ProcessProps state={state} change={change} connections={connections} dirty={dirty} onSelect={setSelected} />
                     )}
                 </aside>
             </div>

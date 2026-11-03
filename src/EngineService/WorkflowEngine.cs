@@ -291,7 +291,7 @@ public class WorkflowEngine
                     : null;
                 continue;
             }
-            if (result.Outcome != StepOutcome.Completed) break;     // failed, rejected or ended
+            if (result.Outcome is not (StepOutcome.Completed or StepOutcome.Skipped)) break;     // failed, rejected or ended
         }
 
         if (inst.Status == InstanceStatus.Running && inst.Steps.All(s => Graph.Terminal(s.Status)))
@@ -450,6 +450,12 @@ public class WorkflowEngine
                 step.Status = StepState.Failed;
                 step.Error = r.Error is { Length: > 1000 } ? r.Error[..1000] : r.Error;
                 inst.Status = InstanceStatus.Failed;
+                break;
+
+            case StepOutcome.Skipped:
+                step.Status = StepState.Skipped;
+                step.Error = null;
+                step.CompletedAt = now;
                 break;
 
             case StepOutcome.Ended:

@@ -21,7 +21,7 @@ public static class StepTypes
 public static class FieldTypes
 {
     public static readonly string[] All =
-        { "text", "textarea", "number", "date", "select", "checkbox" };
+       { "text", "textarea", "number", "date", "daterange", "time", "select", "checkbox", "heading" };
 }
 
 public static class TriggerTypes
@@ -41,6 +41,8 @@ public class ProcessDefinitionDto
     public List<string> Observers { get; set; } = new();
     public List<string> Requesters { get; set; } = new();
     public List<NotifyRule> Notifications { get; set; } = new();
+    public List<string> Departments { get; set; } = new();
+    public string? DepartmentField { get; set; }
 }
 
 public class TriggerDefinition
@@ -98,6 +100,8 @@ public class StepDefinition
     public EscalationDefinition? Escalation { get; set; }
     public string? EmailStyle { get; set; }     // info | success | warning | alert
     public string? ButtonLabel { get; set; }    // e.g. "Open the request"; empty = no button
+    public List<DeptApprovers> ByDepartment { get; set; } = new();   // Approval: approvers chosen by department
+    public string? DepartmentField { get; set; }                      // the data field that holds the department
 }
 
 public class FieldDefinition
@@ -107,6 +111,16 @@ public class FieldDefinition
     public string Type { get; set; } = "text";
     public bool Required { get; set; }
     public List<string> Options { get; set; } = new();
+    public string? Width { get; set; }          // full | half
+    public string? Help { get; set; }           // small text under the field
+    public string? Placeholder { get; set; }    // hint inside the box
+}
+
+public class DeptApprovers
+{
+    public string Department { get; set; } = "";
+    public List<string> Approvers { get; set; } = new();
+    public bool Skip { get; set; }               // no approval is needed at this level for this department
 }
 
 public class LinkDefinition

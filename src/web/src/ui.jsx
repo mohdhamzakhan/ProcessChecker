@@ -1,4 +1,4 @@
-﻿import { useState } from "react";
+﻿import { useId, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { downloadFile } from "./api";
 import Icon from "./designer/Icon";
@@ -107,43 +107,252 @@ export function InstanceTable({ items }) {
 }
 
 /** Builds a form from the field definitions in the process */
-export function DynamicForm({ fields, allowUpload, onSubmit, busy, submitLabel = "Submit" }) {
-    const [values, setValues] = useState(() =>
-        Object.fromEntries(fields.map((f) => [f.name, f.type === "checkbox" ? false : ""])));
+const dayCount = (a, b) =>
+    a && b && b >= a ? Math.round((new Date(b) - new Date(a)) / 86400000) + 1 : 0;
+
+function validateForm(fields, v) {
+    const e = {};
+    fields.forEach((f) => {
+        if (f.type === "heading") return;
+        if (f.type === "daterange") {
+            const a = v[`${f.name}_from`], b = v[`${f.name}_to`];
+            if (!a && !b) { if (f.required) e[f.name] = "Choose the first and the last day."; }
+            else if (!a || !b) e[f.name] = "Give both the first and the last day.";
+            else if (b < a) e[f.name] = "The last day cannot be before the first day.";
+            return;
+        }
+        const val = v[f.name];
+        if (f.type === "checkbox") { if (f.required && !val) e[f.name] = "This must be ticked."; return; }
+        const t = String(val ?? "").trim();
+        if (!t) { if (f.required) e[f.name] = "This is required."; return; }
+        if (f.type === "number" && !Number.isFinite(Number(t))) e[f.name] = "Enter a number.";
+    });
+    return e;
+}
+
+const sizeText = (n) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
+
+/** The form people fill in. `preview` shows it read-only (used in the designer). */
+export function DynamicForm({ fields, allowUpload, onSubmit, busy, submitLabel = "Submit", preview = false }) {
+    const uid = useId();
+    const formRef = useRef(null);
+    const [values, setValues] = useState(() => {
+        const v = {};
+        fields.forEach((f) => {
+            if (f.type === "heading") return;
+            if (f.type === "daterange") { v[`${f.name}_from`] = ""; v[`${f.name}_to`] = ""; }
+            else v[f.name] = f.type === "checkbox" ? false : "";
+        });
+        return v;
+    });
+    const [errors, setErrors] = useState({});
     const [file, setFile] = useState(null);
-    const set = (name, v) => setValues((s) => ({ ...s, [name]: v }));
+    const [drag, setDrag] = useState(false);
+
+    const fid = (n) => `${uid}-${n}`;
+    const clearError = (name) => setErrors((e) => (e[name] ? { ...e, [name]: undefined } : e));
+    const set = (name, val) => { setValues((s) => ({ ...s, [name]: val })); clearError(name); };
+    const setRange = (name, part, val) => {
+        setValues((s) => {
+            const next = { ...s, [`${name}_${part}`]: val };
+            // choosing the first day fills in the last day when it is empty or earlier
+            if (part === "from" && (!s[`${name}_to`] || s[`${name}_to`] < val)) next[`${name}_to`] = val;
+            return next;
+        });
+        clearError(name);
+    };
 
     const submit = (e) => {
         e.preventDefault();
+        if (preview) return;
+        const errs = validateForm(fields, values);
+        setErrors(errs);
+        const first = fields.find((f) => errs[f.name]);
+        if (first) {
+            const cell = formRef.current?.querySelector(`[data-field="${CSS.escape(first.name)}"]`);
+            cell?.scrollIntoView({ behavior: "smooth", block: "center" });
+            cell?.querySelector("input,select,textarea")?.focus({ preventScroll: true });
+            return;
+        }
         onSubmit(values, file);
     };
 
+    const wrap = (f, body) => (
+        <div key={f.name} data-field={f.name}
+            className={`ff-cell${f.width === "half" ? " half" : ""}${errors[f.name] ? " bad" : ""}`}>{body}</div>
+    );
+    const head = (f) => (
+        <label className="ff-label" htmlFor={fid(f.name)}>
+            {f.label || f.name}{f.required && <b className="ff-req">*</b>}
+        </label>
+    );
+    const foot = (f) => (
+        <>
+            {f.help && <div className="ff-help">{f.help}</div>}
+            {errors[f.name] && <div className="ff-err">{errors[f.name]}</div>}
+        </>
+    );
+
+    const renderField = (f) => {
+        if (f.type === "heading")
+            return <div key={f.name} className="ff-head">{f.label}{f.help && <small>{f.help}</small>}</div>;
+
+        if (f.type === "checkbox")
+            return wrap(f, (
+                <>
+                    <label className="ff-check">
+                        <input type="checkbox" id={fid(f.name)} checked={!!values[f.name]} disabled={preview}
+                            onChange={(e) => set(f.name, e.target.checked)} />
+                        <span>{f.label || f.name}{f.required && <b className="ff-req">*</b>}{f.help && <small>{f.help}</small>}</span>
+                    </label>
+                    {errors[f.name] && <div className="ff-err">{errors[f.name]}</div>}
+                </>
+            ));
+
+        if (f.type === "daterange") {
+            const from = values[`${f.name}_from`] ?? "";
+            const to = values[`${f.name}_to`] ?? "";
+            const days = dayCount(from, to);
+            return wrap({ ...f, width: "full" }, (
+                <>
+                    <div className="ff-label">{f.label || f.name}{f.required && <b className="ff-req">*</b>}</div>
+                    <div className="ff-range">
+                        <div><small>From</small>
+                            <input type="date" id={fid(f.name)} value={from} disabled={preview}
+                                onChange={(e) => setRange(f.name, "from", e.target.value)} /></div>
+                        <span className="ff-arrow">→</span>
+                        <div><small>To</small>
+                            <input type="date" value={to} min={from || undefined} disabled={preview}
+                                onChange={(e) => setRange(f.name, "to", e.target.value)} /></div>
+                    </div>
+                    {days > 0 && <div className="ff-days">{days} day{days === 1 ? "" : "s"}</div>}
+                    {foot(f)}
+                </>
+            ));
+        }
+
+        const common = {
+            id: fid(f.name), disabled: preview, value: values[f.name] ?? "", "aria-invalid": !!errors[f.name],
+            onChange: (e) => set(f.name, e.target.value),
+        };
+        let control;
+        if (f.type === "textarea") control = <textarea rows={3} placeholder={f.placeholder || undefined} {...common} />;
+        else if (f.type === "select")
+            control = (
+                <select {...common}>
+                    <option value="">Select…</option>
+                    {(f.options || []).map((o) => <option key={o} value={o}>{o}</option>)}
+                </select>
+            );
+        else if (f.type === "number") control = <input type="number" step="any" placeholder={f.placeholder || undefined} {...common} />;
+        else if (f.type === "date") control = <input type="date" {...common} />;
+        else if (f.type === "time") control = <input type="time" {...common} />;
+        else control = <input type="text" placeholder={f.placeholder || undefined} {...common} />;
+        return wrap(f, <>{head(f)}{control}{foot(f)}</>);
+    };
+
     return (
-        <form onSubmit={submit} className="form">
-            {fields.map((f) => (
-                <label key={f.name}>
-                    <span>{f.label || f.name}{f.required && " *"}</span>
-                    {f.type === "textarea" ? (
-                        <textarea rows={3} value={values[f.name]} onChange={(e) => set(f.name, e.target.value)} />
-                    ) : f.type === "select" ? (
-                        <select value={values[f.name]} onChange={(e) => set(f.name, e.target.value)}>
-                            <option value="">-- select --</option>
-                            {f.options.map((o) => <option key={o} value={o}>{o}</option>)}
-                        </select>
-                    ) : f.type === "checkbox" ? (
-                        <input type="checkbox" checked={values[f.name]} onChange={(e) => set(f.name, e.target.checked)} />
-                    ) : (
-                        <input type={f.type === "number" ? "number" : f.type === "date" ? "date" : "text"} step="any"
-                            value={values[f.name]} onChange={(e) => set(f.name, e.target.value)} />
-                    )}
-                </label>
-            ))}
-            {allowUpload && (
-                <label><span>Attachment</span>
-                    <input type="file" onChange={(e) => setFile(e.target.files[0] || null)} /></label>
+        <form ref={formRef} onSubmit={submit} className="ff" noValidate>
+            {Object.values(errors).some(Boolean) && <div className="error">Please check the highlighted fields.</div>}
+
+            <div className="ff-grid">
+                {fields.map(renderField)}
+
+                {allowUpload && (
+                    <div className="ff-cell">
+                        <div className="ff-label">Attachment <span className="ff-opt">optional</span></div>
+                        <label className={`ff-drop${drag ? " over" : ""}${file ? " has" : ""}`}
+                            onDragOver={(e) => { e.preventDefault(); setDrag(true); }}
+                            onDragLeave={() => setDrag(false)}
+                            onDrop={(e) => {
+                                e.preventDefault(); setDrag(false);
+                                const dropped = e.dataTransfer.files?.[0];
+                                if (dropped && !preview) setFile(dropped);
+                            }}>
+                            <input type="file" hidden disabled={preview} onChange={(e) => setFile(e.target.files[0] || null)} />
+                            {file ? (
+                                <>
+                                    <span><b>{file.name}</b> <small>{sizeText(file.size)}</small></span>
+                                    <button type="button" className="link" onClick={(e) => { e.preventDefault(); setFile(null); }}>Remove</button>
+                                </>
+                            ) : (
+                                <>
+                                    <Icon name="upload" size={20} />
+                                    <span>Drag a file here, or <u>choose one</u></span>
+                                    <small>PDF, images, Word or Excel, up to 20 MB</small>
+                                </>
+                            )}
+                        </label>
+                    </div>
+                )}
+            </div>
+
+            {!preview && (
+                <div className="ff-bar">
+                    <span className="muted small"><b className="ff-req">*</b> required</span>
+                    <button disabled={busy}>{busy ? "Saving..." : submitLabel}</button>
+                </div>
             )}
-            <button disabled={busy}>{busy ? "Saving..." : submitLabel}</button>
         </form>
+    );
+}
+
+/* ---- the answers of a completed form, as a tidy table ---- */
+const fmtDay = (s) => {
+    const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(s || ""));
+    if (!m) return s || "–";
+    return new Date(+m[1], +m[2] - 1, +m[3]).toLocaleDateString(undefined, { day: "2-digit", month: "short", year: "numeric" });
+};
+const fmtClock = (s) => {
+    const m = /^(\d{1,2}):(\d{2})/.exec(String(s || ""));
+    if (!m) return s || "–";
+    const h = +m[1];
+    return `${((h + 11) % 12) + 1}:${m[2]} ${h < 12 ? "AM" : "PM"}`;
+};
+
+function answerText(f, v) {
+    switch (f.type) {
+        case "daterange": {
+            const a = v[`${f.name}_from`], b = v[`${f.name}_to`], d = v[`${f.name}_days`];
+            if (!a && !b) return "–";
+            return `${fmtDay(a)} → ${fmtDay(b)}${d ? ` · ${d} day${Number(d) === 1 ? "" : "s"}` : ""}`;
+        }
+        case "date": return fmtDay(v[f.name]);
+        case "time": return fmtClock(v[f.name]);
+        case "checkbox": return v[f.name] ? "Yes" : "No";
+        default: {
+            const x = v[f.name];
+            return x === undefined || x === null || x === "" ? "–" : String(x);
+        }
+    }
+}
+
+export function Answers({ steps }) {
+    const done = steps.filter((s) => s.type === "Form" && s.status === "Completed" && s.output?.values);
+    if (done.length === 0) return null;
+    return (
+        <div className="panel">
+            <h3>Submitted details</h3>
+            {done.map((s) => (
+                <div key={s.id} className="ans">
+                    <div className="anshead">
+                        <b>{s.name}</b>
+                        <small className="muted">{s.actionBy ? `by ${s.actionBy}` : ""}{s.completedAt ? ` · ${fmt(s.completedAt)}` : ""}</small>
+                    </div>
+                    <dl className="ansgrid">
+                        {(s.fields || []).map((f) =>
+                            f.type === "heading" ? (
+                                <div key={f.name} className="sec"><dt>{f.label}</dt></div>
+                            ) : (
+                                <div key={f.name} className={f.width === "half" && f.type !== "textarea" ? "" : "full"}>
+                                    <dt>{f.label || f.name}</dt>
+                                    <dd>{answerText(f, s.output.values)}</dd>
+                                </div>
+                            ))}
+                    </dl>
+                </div>
+            ))}
+        </div>
     );
 }
 
