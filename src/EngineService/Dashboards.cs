@@ -10,8 +10,8 @@ public class DashboardEntity
     public string OwnerEmail { get; set; } = "";
     public string Name { get; set; } = "";
     public string ConfigJson { get; set; } = "{}";
-    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
-    public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
+    public DateTime CreatedAt { get; set; } = DateTime.Now;
+    public DateTime UpdatedAt { get; set; } = DateTime.Now;
 }
 
 public record DashWidget(string? Id, string Type, string? Metric, string? Title);
@@ -120,7 +120,7 @@ public static class DashboardEndpoints
 
             e.Name = r.Name!.Trim();
             e.ConfigJson = JsonSerializer.Serialize(Clean(r.Config!), J);
-            e.UpdatedAt = DateTime.UtcNow;
+            e.UpdatedAt = DateTime.Now;
             await db.SaveChangesAsync(ct);
             return Results.Ok(ToDto(e));
         });
@@ -143,7 +143,7 @@ public static class DashboardEndpoints
             if (keys.Count > 0) scope = scope.Where(i => keys.Contains(i.ProcessKey));
             if (cfg.RangeDays > 0)
             {
-                var from = DateTime.UtcNow.AddDays(-cfg.RangeDays);
+                var from = DateTime.Now.AddDays(-cfg.RangeDays);
                 scope = scope.Where(i => i.CreatedAt >= from);
             }
 
@@ -155,7 +155,7 @@ public static class DashboardEndpoints
             double? avgHours = done.Count == 0 ? null
                 : Math.Round(done.Average(r => (r.CompletedAt!.Value - r.CreatedAt).TotalHours), 1);
 
-            var today = DateTime.UtcNow.Date;
+            var today = DateTime.Now.Date;
             var days = cfg.RangeDays is 7 or 30 or 90 ? cfg.RangeDays : 30;
             var sDay = rows.GroupBy(r => r.CreatedAt.Date).ToDictionary(x => x.Key, x => x.Count());
             var cDay = done.GroupBy(r => r.CompletedAt!.Value.Date).ToDictionary(x => x.Key, x => x.Count());

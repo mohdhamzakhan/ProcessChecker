@@ -15,7 +15,7 @@ public class UserEntity
     public string PasswordHash { get; set; } = "";
     public string Role { get; set; } = Roles.User;
     public bool IsActive { get; set; } = true;
-    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+    public DateTime CreatedAt { get; set; } = DateTime.Now;
     public static class AuthSources
     {
         public const string Local = "Local";

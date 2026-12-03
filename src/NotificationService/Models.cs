@@ -17,7 +17,7 @@ public class NotificationLog
     public string Status { get; set; } = NotifyStatus.Failed;
     public string? Error { get; set; }
     public int Attempts { get; set; }
-    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+    public DateTime CreatedAt { get; set; } = DateTime.Now;
     public DateTime? SentAt { get; set; }
     public string? AttachmentNames { get; set; }
 }

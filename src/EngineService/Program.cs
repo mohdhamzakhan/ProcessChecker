@@ -438,7 +438,7 @@ app.MapGet("/api/dashboard", async (HttpContext http, EngineDb db, CancellationT
             byStatus = g.ToDictionary(x => x.Status, x => x.Count)
         }).ToList();
 
-    var today = DateTime.UtcNow.Date;
+    var today = DateTime.Now.Date;
     var since = today.AddDays(-13);
     var created = await scope.Where(i => i.CreatedAt >= since).Select(i => i.CreatedAt).ToListAsync(ct);
     var perDay = Enumerable.Range(0, 14).Select(n => since.AddDays(n))

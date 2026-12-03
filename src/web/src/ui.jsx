@@ -162,10 +162,21 @@ function calcValues(fields, values, context) {
     const out = {};
     fields.forEach((f) => {
         if (f.type !== "calc") return;
-        const v = evaluate(f.formula || "", (name) => num[name.toLowerCase()] ?? null);
+        const v = evaluate(
+            f.formula || "",
+            (name) => {
+                const key = name.toLowerCase();
+                const result = num[key] ?? null;
+                return result;
+            }
+        );
         const r = v === null ? null : roundHalfUp(v, decimalsOf(f));
         out[f.name] = r;
-        if (r !== null) num[f.name.toLowerCase()] = r; else delete num[f.name.toLowerCase()];
+        if (r !== null) {
+            num[f.name.toLowerCase()] = r;
+        } else {
+            delete num[f.name.toLowerCase()];
+        }
     });
     return out;
 }

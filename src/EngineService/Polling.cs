@@ -138,8 +138,8 @@ public class PollingWorker : BackgroundService
         foreach (var info in list.Where(d => d.IsActive && d.Definition.Trigger.Type == TriggerTypes.DatabasePoll))
         {
             var every = TimeSpan.FromMinutes(Math.Max(1, info.Definition.Trigger.EveryMinutes));
-            if (_lastRun.TryGetValue(info.Key, out var last) && DateTime.UtcNow - last < every) continue;
-            _lastRun[info.Key] = DateTime.UtcNow;
+            if (_lastRun.TryGetValue(info.Key, out var last) && DateTime.Now - last < every) continue;
+            _lastRun[info.Key] = DateTime.Now;
 
             using var scope = _scopes.CreateScope();
             var r = await scope.ServiceProvider.GetRequiredService<PollingService>().PollAsync(info, ct);

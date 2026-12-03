@@ -16,7 +16,7 @@ public static class LogRetention
     private static async Task<int> PurgeAsync(NotifyDb db, Expression<Func<NotificationLog, bool>> kind, int days, CancellationToken ct)
     {
         if (days <= 0) return 0;
-        var cutoff = DateTime.UtcNow.AddDays(-days);
+        var cutoff = DateTime.Now.AddDays(-days);
         var removed = 0;
         while (!ct.IsCancellationRequested)
         {

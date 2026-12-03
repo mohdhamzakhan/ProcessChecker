@@ -50,7 +50,7 @@ public class TokenService
 
     public (string Token, DateTime Expires) Create(UserEntity u, string? username = null, IEnumerable<string>? groups = null)
     {
-        var expires = DateTime.UtcNow.AddHours(_hours);
+        var expires = DateTime.Now.AddHours(_hours);
         var claims = new List<Claim>
     {
         new("sub", u.Id.ToString()), new("email", u.Email), new("name", u.DisplayName),
@@ -59,7 +59,7 @@ public class TokenService
         foreach (var g in groups ?? Array.Empty<string>()) claims.Add(new Claim("grp", g));
 
         var jwt = new JwtSecurityToken("ProcessChecker", "ProcessChecker", claims,
-            DateTime.UtcNow, expires, new SigningCredentials(_key, SecurityAlgorithms.HmacSha256));
+            DateTime.Now, expires, new SigningCredentials(_key, SecurityAlgorithms.HmacSha256));
         return (new JwtSecurityTokenHandler().WriteToken(jwt), expires);
     }
 }

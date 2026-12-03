@@ -11,7 +11,7 @@ public class DocumentEntity
     public Guid? InstanceId { get; set; }
     public string? StepKey { get; set; }
     public string? UploadedBy { get; set; }
-    public DateTime UploadedAt { get; set; } = DateTime.UtcNow;
+    public DateTime UploadedAt { get; set; } = DateTime.Now;
 }
 
 public class DocOptions

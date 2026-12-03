@@ -96,7 +96,7 @@ public class ApprovalHandler : IStepHandler
             var emails = await _ids.ToEmailsAsync(approvers, ct);
             if (emails.Count > 0)
             {
-                var due = ctx.Def.DueHours is > 0 ? DateTime.UtcNow.AddHours(ctx.Def.DueHours.Value) : (DateTime?)null;
+                var due = ctx.Def.DueHours is > 0 ? DateTime.Now.AddHours(ctx.Def.DueHours.Value) : (DateTime?)null;
                 var rows = new List<MailDetail> { new("Process", ctx.Instance.ProcessName), new("Step", ctx.Step.StepName) };
                 if (dept.Length > 0) rows.Add(new("Department", dept));
                 if (!string.IsNullOrWhiteSpace(ctx.Instance.StartedBy) && ctx.Instance.StartedBy != "system:poll")
@@ -146,7 +146,7 @@ public class ApprovalHandler : IStepHandler
 
         row.Decision = a.Name == "approve" ? "Approved" : "Rejected";
         row.Note = a.Note;
-        row.DecidedAt = DateTime.UtcNow;
+        row.DecidedAt = DateTime.Now;
         row.DecidedBy = by;
         ctx.Step.ActionBy = by;
 

@@ -10,7 +10,7 @@ public static class EscalationRunner
         using (var scope = scopes.CreateScope())
         {
             var db = scope.ServiceProvider.GetRequiredService<EngineDb>();
-            var now = DateTime.UtcNow;
+            var now = DateTime.Now;
             due = (await db.Steps.AsNoTracking()
                     .Where(s => s.Status == StepState.InProgress && s.EscalateAt != null && s.EscalatedAt == null
                                 && s.EscalateAt <= now && s.Instance.Status == InstanceStatus.Running)

@@ -41,7 +41,7 @@ public class ReminderWorker : BackgroundService
         var mailer = scope.ServiceProvider.GetRequiredService<TaskMailer>();
         var resolver = scope.ServiceProvider.GetRequiredService<IdentityResolver>();
         var max = _cfg.GetValue("Reminders:MaxPerStep", 10);
-        var now = DateTime.UtcNow;
+        var now = DateTime.Now;
 
         var steps = await db.Steps.Include(s => s.Instance).Include(s => s.Approvals)
             .Where(s => s.Status == StepState.InProgress && s.RemindHours != null && s.RemindHours > 0

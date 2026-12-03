@@ -84,7 +84,7 @@ public class EmailService
                 log.Status = NotifyStatus.Sent;
             }
             log.Error = null;
-            log.SentAt = DateTime.UtcNow;
+            log.SentAt = DateTime.Now;
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {

@@ -44,7 +44,7 @@ public class WorkflowEngine
 
         var def = info.Definition;
         var finalTitle = string.IsNullOrWhiteSpace(title)
-            ? $"{info.Name} {DateTime.UtcNow:yyyy-MM-dd HH:mm}"
+            ? $"{info.Name} {DateTime.Now:yyyy-MM-dd HH:mm}"
             : title.Trim();
         if (finalTitle.Length > 300) finalTitle = finalTitle[..300];
 
@@ -139,7 +139,7 @@ public class WorkflowEngine
             throw new EngineException(409, $"A {inst.Status} request cannot be cancelled.");
 
         inst.Status = InstanceStatus.Cancelled;
-        inst.CompletedAt = DateTime.UtcNow;
+        inst.CompletedAt = DateTime.Now;
         SkipOpen(inst, null, "the request was cancelled");
         await SaveAsync(inst, ct);
         await AfterAsync(inst, ct);
@@ -205,7 +205,7 @@ public class WorkflowEngine
             throw new EngineException(400, "You cannot hand a task over to yourself.");
 
         var direct = who.Where(w => !w.StartsWith("group:")).ToHashSet();
-        var now = DateTime.UtcNow;
+        var now = DateTime.Now;
 
         switch (step.StepType)
         {
@@ -261,13 +261,13 @@ public class WorkflowEngine
             if (why != null)
             {
                 step.Status = StepState.Skipped;
-                step.StartedAt = step.CompletedAt = DateTime.UtcNow;
+                step.StartedAt = step.CompletedAt = DateTime.Now;
                 step.OutputJson = JsonSerializer.Serialize(new { skipped = true, reason = why }, J);
                 continue;
             }
 
             step.Status = StepState.InProgress;
-            step.StartedAt = DateTime.UtcNow;
+            step.StartedAt = DateTime.Now;
 
             StepResult result;
             try { result = await Handler(sd.Type).StartAsync(NewContext(inst, step, sd, data), ct); }
@@ -297,7 +297,7 @@ public class WorkflowEngine
         if (inst.Status == InstanceStatus.Running && inst.Steps.All(s => Graph.Terminal(s.Status)))
         {
             inst.Status = InstanceStatus.Completed;
-            inst.CompletedAt = DateTime.UtcNow;
+            inst.CompletedAt = DateTime.Now;
         }
 
         inst.DataJson = data.ToJson();
@@ -310,7 +310,7 @@ public class WorkflowEngine
     {
         var inst = await LoadAsync(instanceId, ct);
         var step = inst.Steps.FirstOrDefault(s => s.StepKey == stepKey);
-        var now = DateTime.UtcNow;
+        var now = DateTime.Now;
         if (step is null || inst.Status != InstanceStatus.Running || step.Status != StepState.InProgress
             || step.EscalatedAt != null || step.EscalateAt == null || step.EscalateAt > now)
             return false;
@@ -427,7 +427,7 @@ public class WorkflowEngine
 
     private static void Apply(ProcessInstance inst, StepInstance step, StepResult r)
     {
-        var now = DateTime.UtcNow;
+        var now = DateTime.Now;
         if (r.Output != null) step.OutputJson = JsonSerializer.Serialize(r.Output, J);
 
         switch (r.Outcome)
@@ -540,7 +540,7 @@ public class WorkflowEngine
     }
     private static void SkipOpen(ProcessInstance inst, StepInstance? except, string why)
     {
-        var now = DateTime.UtcNow;
+        var now = DateTime.Now;
         foreach (var rest in inst.Steps.Where(x => x != except
                      && (x.Status == StepState.Pending || x.Status == StepState.InProgress)))
         {

@@ -13,7 +13,7 @@ public class AwayService
         var emails = identities.Where(x => !x.StartsWith("group:")).ToList();
         if (emails.Count == 0) return (identities, new List<string>());
 
-        var now = DateTime.UtcNow;
+        var now = DateTime.Now;
         var rows = await _db.Away.AsNoTracking()
             .Where(a => a.Active && a.FromAt <= now && a.ToAt >= now && emails.Contains(a.Email))
             .ToListAsync(ct);

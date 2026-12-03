@@ -72,7 +72,7 @@ public class TaskMailer
         ctx.Step.Assignees = Join(list);
 
         // the deadline is saved a moment later, so work it out here for the email
-        var due = ctx.Def.DueHours is > 0 ? DateTime.UtcNow.AddHours(ctx.Def.DueHours.Value) : (DateTime?)null;
+        var due = ctx.Def.DueHours is > 0 ? DateTime.Now.AddHours(ctx.Def.DueHours.Value) : (DateTime?)null;
         var mailError = await NotifyAsync(ctx.Instance, ctx.Step, list, ctx.Instance.StartedBy, ct, due);
         return StepResult.Wait(new { assignees = list, notifyError = mailError, away = awayNotes });
     }

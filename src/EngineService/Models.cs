@@ -35,7 +35,7 @@ public class ProcessInstance
     public string DataJson { get; set; } = "{}";
     public string DefinitionJson { get; set; } = "";   // snapshot of the definition used
     public int RowVer { get; set; }                    // optimistic concurrency
-    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+    public DateTime CreatedAt { get; set; } = DateTime.Now;
     public DateTime? CompletedAt { get; set; }
     public List<StepInstance> Steps { get; set; } = new();
     public string? Observers { get; set; }
@@ -85,7 +85,7 @@ public class TriggerSeen
     public string ProcessKey { get; set; } = "";
     public string SourceKey { get; set; } = "";
     public Guid? InstanceId { get; set; }
-    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+    public DateTime CreatedAt { get; set; } = DateTime.Now;
 }
 
 // ---------- API / handler contracts ----------
@@ -125,7 +125,7 @@ public class AwayEntity
     public DateTime FromAt { get; set; }
     public DateTime ToAt { get; set; }
     public bool Active { get; set; } = true;
-    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+    public DateTime CreatedAt { get; set; } = DateTime.Now;
 }
 
 public record DelegateRequest(string? To);

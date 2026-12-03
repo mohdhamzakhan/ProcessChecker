@@ -65,7 +65,7 @@ public class DocStorage
     /// Files are saved as <root>/<yyyy>/<MM>/<guid>.dat so a user-supplied name never touches the disk path.
     public (string Relative, string Full) NewPath(Guid id)
     {
-        var now = DateTime.UtcNow;
+        var now = DateTime.Now;
         var rel = Path.Combine(now.ToString("yyyy"), now.ToString("MM"), id.ToString("N") + ".dat");
         var full = Path.Combine(_root, rel);
         Directory.CreateDirectory(Path.GetDirectoryName(full)!);
