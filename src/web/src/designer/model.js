@@ -1,4 +1,5 @@
-﻿export const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
+﻿import { identifiers, validate as validateFormula } from "../calc";
+export const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
 export const OPS = {
     eq: { label: "is equal to", short: "=", needsValue: true, not: "ne" },
     ne: { label: "is not equal to", short: "≠", needsValue: true, not: "eq" },
@@ -52,6 +53,7 @@ export const FIELD_TYPES = {
     text: { label: "Text", icon: "type" },
     textarea: { label: "Text area", icon: "align" },
     number: { label: "Number", icon: "hash" },
+    calc: { label: "Calculation", icon: "calculator" },
     date: { label: "Date", icon: "calendar" },
     daterange: { label: "Date range", icon: "calendar" },
     time: { label: "Time", icon: "clock" },
@@ -60,7 +62,7 @@ export const FIELD_TYPES = {
     checkbox: { label: "Checkbox", icon: "checksq" },
     heading: { label: "Section title", icon: "menu" },
 };
-export const FIELD_ORDER = ["text", "textarea", "number", "date", "daterange", "time", "select", "department", "checkbox", "heading"];
+export const FIELD_ORDER = ["text", "textarea", "number", "calc", "date", "daterange", "time", "select", "department", "checkbox", "heading"];
 
 export const slugKey = (s) =>
     (s || "").toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60);
@@ -83,6 +85,7 @@ export function newField(type, fields = []) {
         nameAuto: true, required: type === "department",
         options: type === "select" ? ["Option 1", "Option 2"] : [],
         width: "full", help: "", placeholder: "",
+        formula: "", decimals: 2, prefix: "", suffix: "",
     };
 }
 
@@ -181,6 +184,7 @@ function fromDefinitionBase(def) {
                 uid: uid(), name: f.name, label: f.label || f.name, type: f.type || "text",
                 required: !!f.required, options: f.options || [], nameAuto: false,
                 width: f.width || "full", help: f.help || "", placeholder: f.placeholder || "",
+                formula: f.formula || "", decimals: f.decimals ?? 2, prefix: f.prefix || "", suffix: f.suffix || "",
             })),
         })),
         links: (def.links || []).map((l) => ({ uid: uid(), label: l.label || "", url: l.url || "" })),
@@ -216,14 +220,19 @@ function toDefinitionBase(s) {
                     assignees: st.assignees,
                     fields: st.fields.map((f) => {
                         const dept = f.type === "department";
+                        const calc = f.type === "calc";
                         return {
                             name: dept ? (s.deptField || "department").trim() : f.name,
-                            label: f.label, type: dept ? "select" : f.type, required: !!f.required,
+                            label: f.label, type: dept ? "select" : f.type, required: calc ? false : !!f.required,
                             options: dept ? (s.departments || []).map((x) => x.trim()).filter(Boolean)
                                 : f.type === "select" ? f.options.map((o) => o.trim()).filter(Boolean) : [],
                             width: f.width === "half" ? "half" : undefined,
                             help: f.help?.trim() || undefined,
                             placeholder: f.placeholder?.trim() || undefined,
+                            formula: calc ? (f.formula || "").trim() : undefined,
+                            decimals: calc ? Number(f.decimals ?? 2) : undefined,
+                            prefix: calc ? f.prefix?.trim() || undefined : undefined,
+                            suffix: calc ? f.suffix?.trim() || undefined : undefined,
                         };
                     }),
                 };
@@ -412,6 +421,11 @@ export function stepIssues(st, all, depts = []) {
             for (const f of st.fields) {
                 const label = f.label || f.name || "A field";
                 if (f.type === "heading") { if (!(f.label || "").trim()) out.push("A section title needs some text."); continue; }
+                if (f.type === "calc") {
+                    const why = validateFormula(f.formula);
+                    if (why) out.push(`"${label}": ${why}.`);
+                    else if (Number(f.decimals ?? 2) < 0 || Number(f.decimals ?? 2) > 6) out.push(`"${label}": decimals must be between 0 and 6.`);
+                }
                 if (!f.name || !/^[\w.\-]+$/.test(f.name)) out.push(`"${label}" needs a valid field name.`);
                 else if (names.has(f.name)) out.push(`Two fields share the name "${f.name}".`);
                 else names.add(f.name);
@@ -462,12 +476,10 @@ export function placeholderNames(text, known) {
     const re = /\{\{\s*([^{}]+?)\s*\}\}/g;
     let m;
     while ((m = re.exec(text || "")) !== null) {
-        let token = m[1].trim();
-        if (!known.has(token.toLowerCase())) {
-            const a = /^([\w.\-]+?)\s*[+-]\s*\d+$/.exec(token);
-            if (a) token = a[1];
-        }
-        if (!out.includes(token)) out.push(token);
+        const token = m[1].trim();
+        const ids = identifiers(token);
+        const names = known.has(token.toLowerCase()) || ids === null ? [token] : ids;
+        names.forEach((n) => { if (!out.includes(n)) out.push(n); });
     }
     return out;
 }

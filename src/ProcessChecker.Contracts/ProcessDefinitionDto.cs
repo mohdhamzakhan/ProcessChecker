@@ -21,7 +21,7 @@ public static class StepTypes
 public static class FieldTypes
 {
     public static readonly string[] All =
-       { "text", "textarea", "number", "date", "daterange", "time", "select", "checkbox", "heading" };
+       { "text", "textarea", "number", "calc", "date", "daterange", "time", "select", "checkbox", "heading" };
 }
 
 public static class TriggerTypes
@@ -114,6 +114,10 @@ public class FieldDefinition
     public string? Width { get; set; }          // full | half
     public string? Help { get; set; }           // small text under the field
     public string? Placeholder { get; set; }    // hint inside the box
+    public string? Formula { get; set; }    // calc: e.g. quantity * price
+    public int? Decimals { get; set; }      // calc: places shown and saved (default 2)
+    public string? Prefix { get; set; }     // calc: e.g. Rs
+    public string? Suffix { get; set; }     // calc: e.g. per day
 }
 
 public class DeptApprovers

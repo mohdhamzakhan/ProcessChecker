@@ -2533,3 +2533,326 @@ button.dangerfill {
         flex-wrap: wrap;
     }
 }
+/* ---- the form people fill in ---- */
+.ff {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    max-width: 800px;
+}
+
+.ff-sec {
+    background: #fff;
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    padding: 20px 22px;
+    box-shadow: 0 1px 2px rgba(15,23,42,.04);
+}
+
+.ff-sechead {
+    margin: -2px 0 16px;
+    padding-bottom: 12px;
+    border-bottom: 1px solid var(--line);
+}
+
+    .ff-sechead h4 {
+        margin: 0;
+        font-size: 15px;
+        display: flex;
+        align-items: center;
+        gap: 10px;
+    }
+
+        .ff-sechead h4::before {
+            content: "";
+            width: 4px;
+            height: 16px;
+            border-radius: 4px;
+            background: var(--primary);
+        }
+
+    .ff-sechead p {
+        margin: 4px 0 0 14px;
+        font-size: 12.5px;
+        color: var(--muted);
+    }
+
+.ff-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 18px 20px;
+}
+
+.ff-cell {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-width: 0;
+    grid-column: span 2;
+}
+
+    .ff-cell.half {
+        grid-column: span 1;
+    }
+
+@media (max-width: 640px) {
+    .ff-cell.half {
+        grid-column: span 2;
+    }
+
+    .ff-sec {
+        padding: 16px;
+    }
+
+    .ff-bar {
+        flex-direction: column;
+        align-items: stretch;
+    }
+}
+
+.ff-label {
+    flex-direction: row;
+    align-items: baseline;
+    gap: 6px;
+    font-size: 13px;
+    font-weight: 600;
+    color: #1e293b;
+}
+
+.ff-req {
+    color: var(--bad);
+    margin-left: 3px;
+}
+
+.ff-opt {
+    font-weight: 400;
+    color: var(--muted);
+    font-size: 12px;
+}
+
+.ff-help {
+    font-size: 12px;
+    color: var(--muted);
+}
+
+.ff-err {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--bad);
+}
+
+.ff input:not([type=checkbox]):not([type=file]), .ff select {
+    min-height: 42px;
+    padding: 9px 12px;
+    border-radius: 10px;
+    font-size: 14.5px;
+}
+
+.ff textarea {
+    min-height: 92px;
+    padding: 10px 12px;
+    border-radius: 10px;
+    font-size: 14.5px;
+}
+
+.ff-cell.bad input:not([type=checkbox]), .ff-cell.bad select, .ff-cell.bad textarea {
+    border-color: var(--bad);
+    background: #fffafa;
+}
+
+.ff input:disabled, .ff select:disabled, .ff textarea:disabled {
+    background: #f8fafc;
+    color: #64748b;
+}
+
+.ff-calc {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 14px 16px;
+    border-radius: 12px;
+    background: linear-gradient(135deg, #eef2ff, #f5f3ff);
+    border: 1px solid #dfe3fb;
+}
+
+.ff-calcval {
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
+    font-size: 26px;
+    font-weight: 700;
+    letter-spacing: -.02em;
+    color: #312e81;
+}
+
+    .ff-calcval small {
+        font-size: 14px;
+        font-weight: 600;
+        color: #6366f1;
+    }
+
+    .ff-calcval.empty {
+        color: #a5b4fc;
+    }
+
+.ff-range {
+    display: grid;
+    grid-template-columns: 1fr auto 1fr;
+    gap: 10px;
+    align-items: end;
+}
+
+    .ff-range small {
+        display: block;
+        margin-bottom: 4px;
+        font-size: 11px;
+        font-weight: 700;
+        letter-spacing: .05em;
+        text-transform: uppercase;
+        color: var(--muted);
+    }
+
+    .ff-range input {
+        width: 100%;
+    }
+
+.ff-arrow {
+    padding-bottom: 11px;
+    color: #94a3b8;
+    font-weight: 700;
+}
+
+.ff-days {
+    align-self: flex-start;
+    padding: 3px 12px;
+    border-radius: 99px;
+    background: var(--primary-soft);
+    color: var(--primary-dark);
+    font-size: 12px;
+    font-weight: 700;
+}
+
+.ff-check {
+    flex-direction: row;
+    align-items: flex-start;
+    gap: 12px;
+    padding: 12px 14px;
+    background: #f8fafc;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    cursor: pointer;
+    font-weight: 500;
+}
+
+    .ff-check input {
+        margin-top: 2px;
+        accent-color: var(--primary);
+    }
+
+    .ff-check small {
+        display: block;
+        margin-top: 2px;
+        font-weight: 400;
+        color: var(--muted);
+        font-size: 12px;
+    }
+
+.ff-cell.bad .ff-check {
+    border-color: var(--bad);
+    background: #fffafa;
+}
+
+.ff-drop {
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+    margin-top: 8px;
+    padding: 20px;
+    text-align: center;
+    font-weight: 500;
+    border: 2px dashed #cbd5e1;
+    border-radius: 12px;
+    background: #f8fafc;
+    color: var(--muted);
+    cursor: pointer;
+}
+
+    .ff-drop:hover, .ff-drop.over {
+        border-color: var(--primary);
+        background: var(--primary-soft);
+    }
+
+    .ff-drop small {
+        font-weight: 400;
+        font-size: 12px;
+    }
+
+    .ff-drop.has {
+        flex-direction: row;
+        justify-content: space-between;
+        text-align: left;
+        border-style: solid;
+        background: #fff;
+        color: var(--text);
+    }
+
+.ff-bar {
+    position: sticky;
+    bottom: 0;
+    z-index: 3;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 12px 16px;
+    background: rgba(255,255,255,.96);
+    backdrop-filter: blur(6px);
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    box-shadow: 0 -6px 24px rgba(15,23,42,.06);
+}
+
+.ff-prog {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+}
+
+.ff-progbar {
+    height: 6px;
+    max-width: 260px;
+    background: #e8ecf4;
+    border-radius: 99px;
+    overflow: hidden;
+}
+
+    .ff-progbar i {
+        display: block;
+        height: 100%;
+        background: linear-gradient(90deg, #6366f1, #22c55e);
+        border-radius: 99px;
+        transition: width .2s;
+    }
+
+.ff-prog small {
+    color: var(--muted);
+}
+
+/* ---- calculation editor in the designer ---- */
+.mono {
+    font-family: ui-monospace, Consolas, monospace;
+}
+
+.calcbtns {
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
+}
+
+    .calcbtns button {
+        min-width: 38px;
+        padding: 5px 10px;
+        font-weight: 700;
+    }

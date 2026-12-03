@@ -1,6 +1,7 @@
 ﻿using System.Globalization;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using ProcessChecker.Contracts;
 
 namespace EngineService;
 
@@ -35,22 +36,20 @@ public class DataBag
         return bag;
     }
 
+    /// "name" -> its value; anything else is worked out as math, e.g. "amount * 1.18" or "round(a / b, 2)".
     public string? Resolve(string token)
     {
         token = token.Trim();
         var direct = GetString(token);              // a real field called "a-b" wins over "a minus b"
         if (direct != null) return direct;
 
-        var m = Arith.Match(token);
-        if (!m.Success) return null;
-        var baseValue = GetString(m.Groups[1].Value);
-        if (baseValue == null ||
-            !decimal.TryParse(baseValue, NumberStyles.Number, CultureInfo.InvariantCulture, out var n))
-            return null;
-
-        var delta = decimal.Parse(m.Groups[3].Value, CultureInfo.InvariantCulture);
-        var result = m.Groups[2].Value == "+" ? n + delta : n - delta;
-        return result.ToString("0.############", CultureInfo.InvariantCulture);
+        var v = Calc.Evaluate(token, name =>
+        {
+            var s = GetString(name);
+            return decimal.TryParse(s?.Trim(), NumberStyles.Number, CultureInfo.InvariantCulture, out var d) ? d : (decimal?)null;
+        });
+        if (v is null) return null;
+        return decimal.Round(v.Value, 6, MidpointRounding.AwayFromZero).ToString("0.######", CultureInfo.InvariantCulture);
     }
 
     public void Set(string key, object? value) => _d[key] = JsonSerializer.SerializeToElement(value);

@@ -34,9 +34,9 @@ public static class LinkTemplate
         if (direct != null) return direct;
 
         var m = Arith.Match(token);
-        if (!m.Success) return null;
+        if (!m.Success) return data.Resolve(token);
         var b = data.GetString(m.Groups[1].Value);
-        if (b == null || !BigInteger.TryParse(b.Trim(), out var n)) return null;
+        if (b == null || !BigInteger.TryParse(b.Trim(), out var n)) return data.Resolve(token);
         var d = BigInteger.Parse(m.Groups[3].Value);
         return (m.Groups[2].Value == "+" ? n + d : n - d).ToString();
     }

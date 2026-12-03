@@ -10,7 +10,7 @@ import { LinksProps, ProcessProps, StepProps } from "./Props";
 import {
     STEP_GROUPS, STEP_ORDER, STEP_TYPES, allIssues, blankState, buildTree, condSummary, countInside,
     fromDefinition, insertStep, laneSize, locate, moveStep, newStep, removeStep, shiftStep,
-    slugKey, stepIssues, uid, unique, laneDefs
+    slugKey, stepIssues, toDefinition, uid, unique, laneDefs
 } from "./model";
 import "./designer.css";
 
@@ -301,7 +301,7 @@ export default function Designer() {
         setSelected("process");
     };
 
-    const ctx = { steps: state.steps, selected, setSelected, menuAt, setMenuAt, onDropStep, addStep, shift, duplicate, remove };
+    const ctx = { steps: state.steps, selected, setSelected, menuAt, setMenuAt, onDropStep, addStep, shift, duplicate, remove, depts: state.departments };
 
     // ---------------------------------------------------------- saving
     const save = async () => {

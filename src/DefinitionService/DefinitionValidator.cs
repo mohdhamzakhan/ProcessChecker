@@ -344,7 +344,14 @@ public class DefinitionValidator
 
             if (f.Type == "select" && f.Options.Count == 0)
                 errors.Add($"{p}: select field '{f.Name}' needs options.");
-
+            if (f.Type == "calc")
+            {
+                if (Calc.Validate(f.Formula, out _) is { } why)
+                    errors.Add($"{p}: the formula of '{f.Name}' is not valid. {why}");
+                if (f.Decimals is < 0 or > 6) errors.Add($"{p}: the decimals of '{f.Name}' must be between 0 and 6.");
+                if ((f.Prefix?.Length ?? 0) > 10 || (f.Suffix?.Length ?? 0) > 10)
+                    errors.Add($"{p}: the prefix and suffix of '{f.Name}' can be at most 10 characters.");
+            }
             if (f.Width is not (null or "" or "full" or "half")) errors.Add($"{p}: the width of '{f.Name}' must be full or half.");
             if ((f.Help?.Length ?? 0) > 300) errors.Add($"{p}: the help text of '{f.Name}' is too long (300 characters).");
             if ((f.Placeholder?.Length ?? 0) > 100) errors.Add($"{p}: the hint of '{f.Name}' is too long (100 characters).");

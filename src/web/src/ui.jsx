@@ -1,4 +1,5 @@
-﻿import { useId, useRef, useState } from "react";
+﻿import { useId, useMemo, useRef, useState } from "react";
+import { evaluate, numberFrom, roundHalfUp } from "./calc";
 import { Link } from "react-router-dom";
 import { downloadFile } from "./api";
 import Icon from "./designer/Icon";
@@ -107,13 +108,27 @@ export function InstanceTable({ items }) {
 }
 
 /** Builds a form from the field definitions in the process */
+
 const dayCount = (a, b) =>
     a && b && b >= a ? Math.round((new Date(b) - new Date(a)) / 86400000) + 1 : 0;
+
+const decimalsOf = (f) => {
+    const d = f.decimals;
+    if (d === undefined || d === null || d === "" || !Number.isFinite(Number(d))) return 2;
+    return Math.min(6, Math.max(0, Math.trunc(Number(d))));
+};
+const fmtNum = (v, dec) => v.toLocaleString(undefined, { minimumFractionDigits: dec, maximumFractionDigits: dec });
+
+const filled = (f, v) => {
+    if (f.type === "daterange") return !!v[`${f.name}_from`] && !!v[`${f.name}_to`];
+    if (f.type === "checkbox") return !!v[f.name];
+    return String(v[f.name] ?? "").trim() !== "";
+};
 
 function validateForm(fields, v) {
     const e = {};
     fields.forEach((f) => {
-        if (f.type === "heading") return;
+        if (f.type === "heading" || f.type === "calc") return;
         if (f.type === "daterange") {
             const a = v[`${f.name}_from`], b = v[`${f.name}_to`];
             if (!a && !b) { if (f.required) e[f.name] = "Choose the first and the last day."; }
@@ -130,16 +145,41 @@ function validateForm(fields, v) {
     return e;
 }
 
+/** The results of the calculation fields, worked out from what is typed and from earlier steps. */
+function calcValues(fields, values, context) {
+    const num = {};
+    Object.entries(context || {}).forEach(([k, v]) => {
+        const n = numberFrom(v);
+        if (n !== null) num[k.toLowerCase()] = n;
+    });
+    fields.forEach((f) => {
+        if (f.type === "number") num[f.name.toLowerCase()] = numberFrom(values[f.name]) ?? 0;   // empty counts as 0
+        if (f.type === "daterange") {
+            const d = dayCount(values[`${f.name}_from`], values[`${f.name}_to`]);
+            if (d > 0) num[`${f.name}_days`.toLowerCase()] = d;
+        }
+    });
+    const out = {};
+    fields.forEach((f) => {
+        if (f.type !== "calc") return;
+        const v = evaluate(f.formula || "", (name) => num[name.toLowerCase()] ?? null);
+        const r = v === null ? null : roundHalfUp(v, decimalsOf(f));
+        out[f.name] = r;
+        if (r !== null) num[f.name.toLowerCase()] = r; else delete num[f.name.toLowerCase()];
+    });
+    return out;
+}
+
 const sizeText = (n) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
 
-/** The form people fill in. `preview` shows it read-only (used in the designer). */
-export function DynamicForm({ fields, allowUpload, onSubmit, busy, submitLabel = "Submit", preview = false }) {
+/** The form people fill in. `preview` shows it read-only (designer). `context` = values from earlier steps. */
+export function DynamicForm({ fields, allowUpload, onSubmit, busy, submitLabel = "Submit", preview = false, context }) {
     const uid = useId();
     const formRef = useRef(null);
     const [values, setValues] = useState(() => {
         const v = {};
         fields.forEach((f) => {
-            if (f.type === "heading") return;
+            if (f.type === "heading" || f.type === "calc") return;
             if (f.type === "daterange") { v[`${f.name}_from`] = ""; v[`${f.name}_to`] = ""; }
             else v[f.name] = f.type === "checkbox" ? false : "";
         });
@@ -149,13 +189,28 @@ export function DynamicForm({ fields, allowUpload, onSubmit, busy, submitLabel =
     const [file, setFile] = useState(null);
     const [drag, setDrag] = useState(false);
 
+    const calcs = useMemo(() => calcValues(fields, values, context), [fields, values, context]);
+
+    // a title starts a new card; the fields before the first title go into the first card
+    const sections = useMemo(() => {
+        const list = [{ title: "", help: "", items: [] }];
+        fields.forEach((f) => {
+            if (f.type === "heading") list.push({ title: f.label, help: f.help, items: [] });
+            else list[list.length - 1].items.push(f);
+        });
+        return list.filter((s) => s.items.length > 0);
+    }, [fields]);
+
+    const needed = fields.filter((f) => f.required && f.type !== "heading" && f.type !== "calc");
+    const left = needed.filter((f) => !filled(f, values)).length;
+    const pct = needed.length ? Math.round(((needed.length - left) / needed.length) * 100) : 100;
+
     const fid = (n) => `${uid}-${n}`;
     const clearError = (name) => setErrors((e) => (e[name] ? { ...e, [name]: undefined } : e));
     const set = (name, val) => { setValues((s) => ({ ...s, [name]: val })); clearError(name); };
     const setRange = (name, part, val) => {
         setValues((s) => {
             const next = { ...s, [`${name}_${part}`]: val };
-            // choosing the first day fills in the last day when it is empty or earlier
             if (part === "from" && (!s[`${name}_to`] || s[`${name}_to`] < val)) next[`${name}_to`] = val;
             return next;
         });
@@ -174,7 +229,7 @@ export function DynamicForm({ fields, allowUpload, onSubmit, busy, submitLabel =
             cell?.querySelector("input,select,textarea")?.focus({ preventScroll: true });
             return;
         }
-        onSubmit(values, file);
+        onSubmit(values, file);        // calculations are not sent: the server works them out
     };
 
     const wrap = (f, body) => (
@@ -194,8 +249,20 @@ export function DynamicForm({ fields, allowUpload, onSubmit, busy, submitLabel =
     );
 
     const renderField = (f) => {
-        if (f.type === "heading")
-            return <div key={f.name} className="ff-head">{f.label}{f.help && <small>{f.help}</small>}</div>;
+        if (f.type === "calc") {
+            const v = calcs[f.name];
+            return wrap(f, (
+                <div className="ff-calc">
+                    <div className="ff-label">{f.label || f.name}</div>
+                    <div className={`ff-calcval${v === null ? " empty" : ""}`}>
+                        {v === null || v === undefined
+                            ? "–"
+                            : <>{f.prefix && <small>{f.prefix}</small>}{fmtNum(v, decimalsOf(f))}{f.suffix && <small>{f.suffix}</small>}</>}
+                    </div>
+                    <div className="ff-help">{f.help || "Calculated automatically"}</div>
+                </div>
+            ));
+        }
 
         if (f.type === "checkbox")
             return wrap(f, (
@@ -244,7 +311,7 @@ export function DynamicForm({ fields, allowUpload, onSubmit, busy, submitLabel =
                     {(f.options || []).map((o) => <option key={o} value={o}>{o}</option>)}
                 </select>
             );
-        else if (f.type === "number") control = <input type="number" step="any" placeholder={f.placeholder || undefined} {...common} />;
+        else if (f.type === "number") control = <input type="number" step="any" inputMode="decimal" placeholder={f.placeholder || undefined} {...common} />;
         else if (f.type === "date") control = <input type="date" {...common} />;
         else if (f.type === "time") control = <input type="time" {...common} />;
         else control = <input type="text" placeholder={f.placeholder || undefined} {...common} />;
@@ -255,41 +322,56 @@ export function DynamicForm({ fields, allowUpload, onSubmit, busy, submitLabel =
         <form ref={formRef} onSubmit={submit} className="ff" noValidate>
             {Object.values(errors).some(Boolean) && <div className="error">Please check the highlighted fields.</div>}
 
-            <div className="ff-grid">
-                {fields.map(renderField)}
+            {sections.map((sec, i) => (
+                <section key={i} className="ff-sec">
+                    {sec.title && (
+                        <header className="ff-sechead">
+                            <h4>{sec.title}</h4>
+                            {sec.help && <p>{sec.help}</p>}
+                        </header>
+                    )}
+                    <div className="ff-grid">{sec.items.map(renderField)}</div>
+                </section>
+            ))}
 
-                {allowUpload && (
-                    <div className="ff-cell">
-                        <div className="ff-label">Attachment <span className="ff-opt">optional</span></div>
-                        <label className={`ff-drop${drag ? " over" : ""}${file ? " has" : ""}`}
-                            onDragOver={(e) => { e.preventDefault(); setDrag(true); }}
-                            onDragLeave={() => setDrag(false)}
-                            onDrop={(e) => {
-                                e.preventDefault(); setDrag(false);
-                                const dropped = e.dataTransfer.files?.[0];
-                                if (dropped && !preview) setFile(dropped);
-                            }}>
-                            <input type="file" hidden disabled={preview} onChange={(e) => setFile(e.target.files[0] || null)} />
-                            {file ? (
-                                <>
-                                    <span><b>{file.name}</b> <small>{sizeText(file.size)}</small></span>
-                                    <button type="button" className="link" onClick={(e) => { e.preventDefault(); setFile(null); }}>Remove</button>
-                                </>
-                            ) : (
-                                <>
-                                    <Icon name="upload" size={20} />
-                                    <span>Drag a file here, or <u>choose one</u></span>
-                                    <small>PDF, images, Word or Excel, up to 20 MB</small>
-                                </>
-                            )}
-                        </label>
-                    </div>
-                )}
-            </div>
+            {allowUpload && (
+                <section className="ff-sec">
+                    <div className="ff-label">Attachment <span className="ff-opt">optional</span></div>
+                    <label className={`ff-drop${drag ? " over" : ""}${file ? " has" : ""}`}
+                        onDragOver={(e) => { e.preventDefault(); setDrag(true); }}
+                        onDragLeave={() => setDrag(false)}
+                        onDrop={(e) => {
+                            e.preventDefault(); setDrag(false);
+                            const dropped = e.dataTransfer.files?.[0];
+                            if (dropped && !preview) setFile(dropped);
+                        }}>
+                        <input type="file" hidden disabled={preview} onChange={(e) => setFile(e.target.files[0] || null)} />
+                        {file ? (
+                            <>
+                                <span><b>{file.name}</b> <small>{sizeText(file.size)}</small></span>
+                                <button type="button" className="link" onClick={(e) => { e.preventDefault(); setFile(null); }}>Remove</button>
+                            </>
+                        ) : (
+                            <>
+                                <Icon name="upload" size={20} />
+                                <span>Drag a file here, or <u>choose one</u></span>
+                                <small>PDF, images, Word or Excel, up to 20 MB</small>
+                            </>
+                        )}
+                    </label>
+                </section>
+            )}
 
             {!preview && (
                 <div className="ff-bar">
-                    <span className="muted small"><b className="ff-req">*</b> required</span>
+                    <div className="ff-prog">
+                        {needed.length > 0 && (
+                            <>
+                                <div className="ff-progbar"><i style={{ width: `${pct}%` }} /></div>
+                                <small>{left === 0 ? "All required fields are filled in" : `${left} required field${left === 1 ? "" : "s"} left`}</small>
+                            </>
+                        )}
+                    </div>
                     <button disabled={busy}>{busy ? "Saving..." : submitLabel}</button>
                 </div>
             )}
@@ -297,7 +379,6 @@ export function DynamicForm({ fields, allowUpload, onSubmit, busy, submitLabel =
     );
 }
 
-/* ---- the answers of a completed form, as a tidy table ---- */
 const fmtDay = (s) => {
     const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(s || ""));
     if (!m) return s || "–";
@@ -316,6 +397,14 @@ function answerText(f, v) {
             const a = v[`${f.name}_from`], b = v[`${f.name}_to`], d = v[`${f.name}_days`];
             if (!a && !b) return "–";
             return `${fmtDay(a)} → ${fmtDay(b)}${d ? ` · ${d} day${Number(d) === 1 ? "" : "s"}` : ""}`;
+        }
+        case "calc": {
+            const x = v[f.name];
+            if (x === undefined || x === null || x === "") return "–";
+            const n = Number(x);
+            return Number.isFinite(n)
+                ? `${f.prefix ? f.prefix + " " : ""}${fmtNum(n, decimalsOf(f))}${f.suffix ? " " + f.suffix : ""}`
+                : String(x);
         }
         case "date": return fmtDay(v[f.name]);
         case "time": return fmtClock(v[f.name]);

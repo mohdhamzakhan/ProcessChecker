@@ -1,4 +1,5 @@
-﻿const PLACE = /\{\{\s*([^{}]+?)\s*\}\}/g;
+﻿import { evaluate, numberFrom } from "./calc"
+const PLACE = /\{\{\s*([^{}]+?)\s*\}\}/g;
 const ARITH = /^([\w.\-]+?)\s*([+-])\s*(\d+)$/;
 
 // case-insensitive lookup: Oracle returns ID, the template may say {{id}}
@@ -10,18 +11,22 @@ function lookup(data, name) {
     return typeof v === "object" ? JSON.stringify(v) : String(v);
 }
 
-// {{id}} -> the value; {{id+1}} / {{id-2}} -> a whole number plus or minus
+// {{id}} -> the value; {{id+1}} keeps whole numbers exact; anything else is worked out as math
 function resolve(data, token) {
     const direct = lookup(data, token);
     if (direct !== undefined) return direct;
 
     const m = ARITH.exec(token);
-    if (!m) return undefined;
-    const base = lookup(data, m[1]);
-    if (base === undefined || !/^-?\d+$/.test(base.trim())) return undefined;
-    const n = BigInt(base.trim());
-    const delta = BigInt(m[3]);
-    return String(m[2] === "+" ? n + delta : n - delta);
+    if (m) {
+        const base = lookup(data, m[1]);
+        if (base !== undefined && /^-?\d+$/.test(base.trim())) {
+            const n = BigInt(base.trim());
+            const delta = BigInt(m[3]);
+            return String(m[2] === "+" ? n + delta : n - delta);
+        }
+    }
+    const v = evaluate(token, (name) => numberFrom(lookup(data, name)));
+    return v === null ? undefined : String(Math.round(v * 1e6) / 1e6);
 }
 
 /** Fills a link template. Values are URL-encoded; empty or unknown ones are listed in `missing`. */

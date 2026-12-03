@@ -10,6 +10,7 @@ import UserPicker from "../UserPicker";
 import { buildLink } from "../links";
 import { useDialogs } from "../Dialogs";
 import { DynamicForm } from "../ui";
+import { identifiers, validate as validateFormula } from "../calc";
 
 const queryHint = (type) =>
     type === "Json" ? "JSONPath, for example $.requests[?(@.status=='new')]"
@@ -197,8 +198,63 @@ function FormPreview({ fields, allowUpload, departments }) {
         </details>
     );
 }
+const numericAbove = (fields, i) =>
+    fields.slice(0, i).flatMap((x) =>
+        x.type === "number" || x.type === "calc" ? [{ name: x.name, label: x.label || x.name }]
+            : x.type === "daterange" ? [{ name: `${x.name}_days`, label: `${x.label || x.name} (days)` }] : []);
 
-function FieldBuilder({ fields, onChange }) {
+function CalcEditor({ f, patch, choices }) {
+    const seen = new Set();
+    const list = [];
+    choices.forEach((c) => { const k = c.name.toLowerCase(); if (!seen.has(k)) { seen.add(k); list.push(c); } });
+
+    const formula = f.formula || "";
+    const err = formula.trim() ? validateFormula(formula) : "";
+    const ids = formula.trim() && !err ? identifiers(formula) || [] : [];
+    const unknown = ids.filter((n) => !seen.has(n.toLowerCase()));
+    const add = (text) => patch(f.uid, { formula: formula ? `${formula} ${text}` : text });
+
+    return (
+        <>
+            <label><span>Formula</span>
+                <input className="mono" value={formula} placeholder="quantity * price"
+                    onChange={(e) => patch(f.uid, { formula: e.target.value })} /></label>
+            <div className="calcbtns">
+                {["+", "-", "*", "/", "(", ")"].map((op) => (
+                    <button key={op} type="button" className="secondary" onClick={() => add(op)}>{op}</button>
+                ))}
+            </div>
+            {list.length > 0 && (
+                <select value="" onChange={(e) => e.target.value && add(e.target.value)}>
+                    <option value="">Insert a number field…</option>
+                    {list.map((c) => <option key={c.name} value={c.name}>{c.label} ({c.name})</option>)}
+                </select>
+            )}
+            {err && <div className="field-err">{err}.</div>}
+            {unknown.length > 0 && (
+                <div className="field-err">
+                    Not a number field above: {unknown.join(", ")}. A calculation can use number fields and calculations above it,
+                    and values collected in earlier steps.
+                </div>
+            )}
+            <div className="dur">
+                <label style={{ flex: 1 }}><span>Decimals</span>
+                    <select value={f.decimals ?? 2} onChange={(e) => patch(f.uid, { decimals: Number(e.target.value) })}>
+                        {[0, 1, 2, 3, 4].map((n) => <option key={n} value={n}>{n}</option>)}
+                    </select></label>
+                <label style={{ flex: 1 }}><span>Before the number</span>
+                    <input value={f.prefix || ""} placeholder="Rs" maxLength={10} onChange={(e) => patch(f.uid, { prefix: e.target.value })} /></label>
+                <label style={{ flex: 1 }}><span>After the number</span>
+                    <input value={f.suffix || ""} placeholder="per day" maxLength={10} onChange={(e) => patch(f.uid, { suffix: e.target.value })} /></label>
+            </div>
+            <p className="muted small">
+                Use + - * / % and brackets, and round(x, 2), floor, ceil, abs, min, max. An empty number field counts as 0.
+                Example: <code>round(quantity * price * (1 - discount / 100), 2)</code>. The result is worked out again on the server when the form is sent.
+            </p>
+        </>
+    );
+}
+function FieldBuilder({ fields, onChange, extra = [] }) {
     const [open, setOpen] = useState(null);
 
     const insertAt = (type, at) => {
@@ -229,6 +285,8 @@ function FieldBuilder({ fields, onChange }) {
     };
     const setType = (f, type) =>
         patch(f.uid, { type, options: type === "select" && f.options.length === 0 ? ["Option 1", "Option 2"] : f.options });
+
+
 
     return (
         <div className="sect fields">
@@ -284,7 +342,7 @@ function FieldBuilder({ fields, onChange }) {
                                                 <option value="half">Half width (two fields side by side)</option>
                                             </select></label>
                                     )}
-                                    {f.type !== "heading" && (
+                                    {!["heading", "calc"].includes(f.type) && (
                                         <label className="inline">
                                             <input type="checkbox" checked={f.required} onChange={(e) => patch(f.uid, { required: e.target.checked })} />
                                             Required
@@ -295,6 +353,7 @@ function FieldBuilder({ fields, onChange }) {
                                             <textarea rows={4} value={f.options.join("\n")}
                                                 onChange={(e) => patch(f.uid, { options: e.target.value.split("\n") })} /></label>
                                     )}
+                                    {f.type === "calc" && <CalcEditor f={f} patch={patch} choices={[...extra, ...numericAbove(fields, i)]} />}
                                     {f.type === "department" && (
                                         <p className="muted small">
                                             The choices are the departments listed on the Start panel, and the field is named there too.
@@ -972,7 +1031,9 @@ export function StepProps({ step, index, state, change, connections }) {
                                 </p>
                             </div>
                         )}
-                        <FieldBuilder fields={step.fields} onChange={(f) => patch({ fields: f })} />
+                        <FieldBuilder fields={step.fields} onChange={(f) => patch({ fields: f })}
+                            extra={fields.filter((x) => !x.type || x.type === "number" || x.type === "calc")
+                                .map((x) => ({ name: x.name, label: x.label || x.name }))} />
                         <label className="inline">
                             <input type="checkbox" checked={step.allowUpload} onChange={(e) => patch({ allowUpload: e.target.checked })} />
                             Let the person attach a file to this form

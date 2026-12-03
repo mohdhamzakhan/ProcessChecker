@@ -173,6 +173,15 @@ public class FormHandler : IStepHandler
 {
     private static readonly Regex TimeRx = new(@"^(?<h>[01]?\d|2[0-3]):(?<m>[0-5]\d)(:[0-5]\d)?$", RegexOptions.Compiled);
     private readonly TaskMailer _tasks;
+    private static decimal? ToNumber(object? v)
+    {
+        if (v is decimal d) return d;
+        if (v is int i) return i;
+        if (v is long l) return l;
+        if (v is double db) return (decimal)db;
+        if (v is string s && decimal.TryParse(s.Trim(), NumberStyles.Number, CultureInfo.InvariantCulture, out var p)) return p;
+        return null;
+    }
     public FormHandler(TaskMailer tasks) => _tasks = tasks;
 
     public string Type => StepTypes.Form;
@@ -196,13 +205,13 @@ public class FormHandler : IStepHandler
             throw new EngineException(400, "Use 'submit' for a Form step.");
 
         var errors = new List<string>();
-        var clean = new Dictionary<string, object?>();
+        var clean = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
         var values = new Dictionary<string, JsonElement>(
             a.Values ?? new Dictionary<string, JsonElement>(), StringComparer.OrdinalIgnoreCase);
 
         foreach (var f in ctx.Def.Fields)
         {
-            if (f.Type == "heading") continue;
+            if (f.Type is "heading" or "calc") continue;
             var label = string.IsNullOrWhiteSpace(f.Label) ? f.Name : f.Label;
 
             // date range: the form sends <name>_from and <name>_to; we save _from, _to, _days and the text "from to to"
@@ -275,6 +284,23 @@ public class FormHandler : IStepHandler
                     clean[f.Name] = text;
                     break;
             }
+        }
+        // calculations are worked out here, never taken from the browser
+        var numberFields = ctx.Def.Fields.Where(x => x.Type == "number")
+            .Select(x => x.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach (var f in ctx.Def.Fields.Where(x => x.Type == "calc"))
+        {
+            var result = Calc.Evaluate(f.Formula, name =>
+            {
+                if (clean.TryGetValue(name, out var cv))
+                {
+                    if (cv is string cs && cs.Length == 0 && numberFields.Contains(name)) return 0m;   // an empty number counts as 0
+                    return ToNumber(cv);
+                }
+                return ToNumber(ctx.Data.GetString(name));
+            });
+            var places = Math.Clamp(f.Decimals ?? 2, 0, 6);
+            clean[f.Name] = result is null ? (object)"" : decimal.Round(result.Value, places, MidpointRounding.AwayFromZero);
         }
 
         if (a.Files is { Count: > 0 })
