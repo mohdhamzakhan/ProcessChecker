@@ -10,6 +10,7 @@ public class EmailBrand
     public string? Footer { get; set; }       // e.g. "MEAI India · This is an automatic message, please do not reply."
     public string? LinkUrl { get; set; }      // the address of the web app; shown in the footer as "Open ProcessChecker"
     public bool UseLayout { get; set; } = true;
+    public string? SaveCopyDir { get; set; }    // diagnostics only: writes every sent email as a .eml file into this folder
 }
 
 public record TemplateDetail(string Label, string? Value);
@@ -31,7 +32,135 @@ public class EmailTemplateDto
 
 public static class EmailTemplates
 {
-    private const string Font = "'Segoe UI',Roboto,Helvetica,Arial,sans-serif";
+    private const string Ff = "'Segoe UI',Roboto,Helvetica,Arial,sans-serif";
+
+    /// Text style written out in full (Outlook ignores the one-line "font:" shorthand).
+    private static string T(int weight, int size, string color, double lh = 1.5, string extra = "") =>
+        $"font-family:{Ff};font-weight:{weight};font-size:{size}px;line-height:{(int)Math.Round(size * lh)}px;color:{color};{extra}";
+
+    private static string Row(string html, int top, string textStyle = "") =>
+        $"<tr><td style=\"padding:{top}px 0 0 0;{textStyle}\">{html}</td></tr>";
+
+    public static string Render(EmailBrand brand, string subject, EmailTemplateDto t)
+    {
+        var kind = Kinds.TryGetValue(t.Kind ?? "info", out var k) ? k : Kinds["info"];
+        var color = kind.Color;
+        var label = string.IsNullOrWhiteSpace(t.Label) ? kind.Label : t.Label!.Trim();
+        var rows = new StringBuilder();
+
+        // the coloured label
+        rows.Append(Row(
+            "<table role=\"presentation\" cellpadding=\"0\" cellspacing=\"0\"><tr>" +
+            $"<td bgcolor=\"{Tint(color)}\" style=\"background-color:{Tint(color)};border-radius:999px;padding:4px 12px;" +
+            $"{T(700, 12, color, 1.4, "letter-spacing:1px;text-transform:uppercase;")}\">{Enc(label)}</td></tr></table>", 0));
+
+        if (!string.IsNullOrWhiteSpace(t.Title)) rows.Append(Row(Enc(t.Title), 14, T(700, 22, "#0f172a", 1.3)));
+        if (!string.IsNullOrWhiteSpace(t.Intro)) rows.Append(Row(Rich(t.Intro!), 14, T(400, 15, "#334155", 1.65)));
+        if (!string.IsNullOrWhiteSpace(t.Message)) rows.Append(Row(Rich(t.Message!), 14, T(400, 15, "#334155", 1.65)));
+
+        var details = (t.Details ?? new List<TemplateDetail>()).Where(d => !string.IsNullOrWhiteSpace(d.Label)).ToList();
+        if (details.Count > 0)
+        {
+            var d = new StringBuilder(
+                "<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" style=\"border-top:1px solid #e5e9f2;\">");
+            foreach (var x in details)
+                d.Append($"<tr><td width=\"36%\" valign=\"top\" style=\"padding:9px 12px 9px 0;border-bottom:1px solid #e5e9f2;{T(600, 13, "#64748b")}\">{Enc(x.Label)}</td>" +
+                         $"<td valign=\"top\" style=\"padding:9px 0;border-bottom:1px solid #e5e9f2;{T(400, 14, "#0f172a")}\">" +
+                         $"{(string.IsNullOrWhiteSpace(x.Value) ? "&ndash;" : Rich(x.Value!))}</td></tr>");
+            d.Append("</table>");
+            rows.Append(Row(d.ToString(), 18));
+        }
+
+        foreach (var it in t.Items ?? new List<TemplateItem>())
+        {
+            var c = string.Equals(it.Badge, "Overdue", StringComparison.OrdinalIgnoreCase) ? "#dc2626" : color;
+            var title = IsHttp(it.Url)
+                ? $"<a href=\"{Enc(it.Url)}\" style=\"color:#0f172a;text-decoration:none;\">{Enc(it.Title)}</a>"
+                : Enc(it.Title);
+            var badge = string.IsNullOrWhiteSpace(it.Badge) ? "" :
+                $"&nbsp;<span style=\"background-color:{Tint(c)};color:{c};font-size:11px;font-weight:700;text-transform:uppercase;\">&nbsp;{Enc(it.Badge)}&nbsp;</span>";
+
+            var card = new StringBuilder();
+            card.Append("<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" style=\"border:1px solid #e5e9f2;\"><tr>");
+            card.Append($"<td width=\"4\" bgcolor=\"{c}\" style=\"width:4px;background-color:{c};font-size:0;line-height:0;\">&nbsp;</td>");
+            card.Append("<td style=\"padding:12px 14px;\">");
+            card.Append($"<div style=\"{T(700, 15, "#0f172a", 1.4)}\">{title}{badge}</div>");
+            if (!string.IsNullOrWhiteSpace(it.Sub)) card.Append($"<div style=\"{T(400, 13, "#64748b")}\">{Enc(it.Sub)}</div>");
+            if (!string.IsNullOrWhiteSpace(it.Meta)) card.Append($"<div style=\"{T(400, 12, "#94a3b8")}\">{Enc(it.Meta)}</div>");
+            card.Append("</td></tr></table>");
+            rows.Append(Row(card.ToString(), 10));
+        }
+
+        if (!string.IsNullOrWhiteSpace(t.Note)) rows.Append(Row(Rich(t.Note!), 16, T(400, 13, "#64748b", 1.6)));
+
+        if (IsHttp(t.ButtonUrl))
+        {
+            var bl = string.IsNullOrWhiteSpace(t.ButtonLabel) ? "Open" : t.ButtonLabel!.Trim();
+            // the padding sits on the table cell, so the button keeps its size in Outlook
+            rows.Append(Row(
+                "<table role=\"presentation\" cellpadding=\"0\" cellspacing=\"0\"><tr>" +
+                $"<td align=\"center\" bgcolor=\"{color}\" style=\"background-color:{color};border-radius:8px;padding:12px 24px;\">" +
+                $"<a href=\"{Enc(t.ButtonUrl)}\" target=\"_blank\" style=\"{T(600, 15, "#ffffff", 1.2, "text-decoration:none;display:inline-block;")}\">{Enc(bl)}</a>" +
+                "</td></tr></table>", 24));
+            rows.Append(Row(
+                $"If the button does not work, copy this address into your browser:<br/>" +
+                $"<a href=\"{Enc(t.ButtonUrl)}\" style=\"color:{color};word-break:break-all;\">{Enc(t.ButtonUrl)}</a>",
+                14, T(400, 12, "#94a3b8")));
+        }
+
+        var inner = "<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\">" + rows + "</table>";
+        var pre = new[] { t.Intro, t.Message, t.Title, subject }.FirstOrDefault(x => !string.IsNullOrWhiteSpace(x)) ?? "";
+        return Layout(brand, subject, color, inner, pre.Length > 120 ? pre[..120] : pre);
+    }
+
+    /// An email that has no template: plain text gets the full design, ready-made HTML goes inside the card.
+    public static string Wrap(EmailBrand brand, string subject, string body, bool isHtml)
+    {
+        if (!isHtml)
+            return Render(brand, subject, new EmailTemplateDto { Kind = "info", Title = subject, Message = body });
+
+        var inner = "<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\"><tr>" +
+                    $"<td style=\"{T(400, 15, "#334155", 1.65)}\">{body}</td></tr></table>";
+        return Layout(brand, subject, Kinds["info"].Color, inner, subject);
+    }
+
+    private static string Layout(EmailBrand b, string subject, string color, string inner, string pre)
+    {
+        var footer = new StringBuilder();
+        if (!string.IsNullOrWhiteSpace(b.Footer)) footer.Append(Enc(b.Footer));
+        if (IsHttp(b.LinkUrl))
+        {
+            if (footer.Length > 0) footer.Append(" &middot; ");
+            footer.Append($"<a href=\"{Enc(b.LinkUrl)}\" style=\"color:#64748b;\">Open {Enc(b.AppName)}</a>");
+        }
+
+        var sb = new StringBuilder();
+        sb.Append("<!DOCTYPE html>\n<html lang=\"en\" xmlns:v=\"urn:schemas-microsoft-com:vml\" xmlns:o=\"urn:schemas-microsoft-com:office:office\">\n<head>\n");
+        sb.Append("<meta charset=\"utf-8\"/>\n<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"/>\n");
+        sb.Append("<meta http-equiv=\"X-UA-Compatible\" content=\"IE=edge\"/>\n");
+        sb.Append("<meta name=\"color-scheme\" content=\"light only\"/>\n<meta name=\"supported-color-schemes\" content=\"light only\"/>\n");
+        sb.Append("<!--[if mso]><xml><o:OfficeDocumentSettings><o:PixelsPerInch>96</o:PixelsPerInch></o:OfficeDocumentSettings></xml><![endif]-->\n");
+        sb.Append($"<title>{Enc(subject)}</title>\n</head>\n");
+        sb.Append("<body bgcolor=\"#f3f5fb\" style=\"margin:0;padding:0;background-color:#f3f5fb;\">\n");
+        sb.Append($"<div data-pre=\"1\" style=\"display:none;max-height:0;overflow:hidden;opacity:0;color:transparent;mso-hide:all;\">{Enc(pre)}</div>\n");
+
+        sb.Append("<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" bgcolor=\"#f3f5fb\" style=\"background-color:#f3f5fb;\">\n<tr><td align=\"center\" style=\"padding:28px 12px;\">\n");
+        sb.Append("<!--[if mso]><table role=\"presentation\" width=\"600\" align=\"center\" cellpadding=\"0\" cellspacing=\"0\"><tr><td><![endif]-->\n");
+        sb.Append("<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" style=\"width:100%;max-width:600px;\">\n");
+
+        // the name of the application
+        sb.Append("<tr><td style=\"padding:0 4px 14px 4px;\"><table role=\"presentation\" cellpadding=\"0\" cellspacing=\"0\"><tr>" +
+                  "<td width=\"28\" height=\"28\" align=\"center\" valign=\"middle\" bgcolor=\"#4f46e5\" " +
+                  $"style=\"width:28px;height:28px;background-color:#4f46e5;border-radius:7px;{T(700, 14, "#ffffff", 1.2)}\">&#10003;</td>" +
+                  $"<td style=\"padding-left:10px;{T(700, 16, "#0f172a", 1.2)}\">{Enc(b.AppName)}</td></tr></table></td></tr>\n");
+
+        // the card
+        sb.Append($"<tr><td bgcolor=\"#ffffff\" style=\"background-color:#ffffff;border:1px solid #e5e9f2;border-top:4px solid {color};border-radius:12px;padding:28px 30px;\">{inner}</td></tr>\n");
+
+        sb.Append($"<tr><td align=\"center\" style=\"padding:16px 8px 0 8px;{T(400, 12, "#94a3b8", 1.6)}\">{footer}</td></tr>\n");
+        sb.Append("</table>\n<!--[if mso]></td></tr></table><![endif]-->\n</td></tr>\n</table>\n</body>\n</html>");
+        return sb.ToString();
+    }
     private static readonly Regex UrlRx = new(@"https?://[^\s<>""]+", RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
     /// kind -> (label shown in the email, colour). Change the colours here.
@@ -90,108 +219,10 @@ public static class EmailTemplates
         return sb.ToString().Replace("\n", "<br/>");
     }
 
-    public static string Render(EmailBrand brand, string subject, EmailTemplateDto t)
-    {
-        var kind = Kinds.TryGetValue(t.Kind ?? "info", out var k) ? k : Kinds["info"];
-        var color = kind.Color;
-        var label = string.IsNullOrWhiteSpace(t.Label) ? kind.Label : t.Label!.Trim();
-
-        string Para(string text) =>
-            $"<p style=\"margin:14px 0 0;font:400 15px/1.65 {Font};color:#334155;\">{Rich(text)}</p>";
-
-        var p = new StringBuilder();
-        p.Append($"<div style=\"display:inline-block;padding:4px 12px;border-radius:999px;background:{Tint(color)};color:{color};font:700 12px/1.4 {Font};letter-spacing:.06em;text-transform:uppercase;\">{Enc(label)}</div>");
-        if (!string.IsNullOrWhiteSpace(t.Title))
-            p.Append($"<h1 style=\"margin:14px 0 0;font:700 22px/1.3 {Font};color:#0f172a;\">{Enc(t.Title)}</h1>");
-        if (!string.IsNullOrWhiteSpace(t.Intro)) p.Append(Para(t.Intro!));
-        if (!string.IsNullOrWhiteSpace(t.Message)) p.Append(Para(t.Message!));
-
-        var rows = (t.Details ?? new List<TemplateDetail>())
-            .Where(d => !string.IsNullOrWhiteSpace(d.Label)).ToList();
-        if (rows.Count > 0)
-        {
-            p.Append("<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" style=\"margin-top:18px;border-top:1px solid #e5e9f2;\">");
-            foreach (var d in rows)
-                p.Append($"<tr><td style=\"padding:9px 12px 9px 0;width:36%;border-bottom:1px solid #e5e9f2;font:600 13px/1.5 {Font};color:#64748b;vertical-align:top;\">{Enc(d.Label)}</td>" +
-                         $"<td style=\"padding:9px 0;border-bottom:1px solid #e5e9f2;font:400 14px/1.5 {Font};color:#0f172a;vertical-align:top;\">{(string.IsNullOrWhiteSpace(d.Value) ? "&ndash;" : Rich(d.Value!))}</td></tr>");
-            p.Append("</table>");
-        }
-
-        foreach (var it in t.Items ?? new List<TemplateItem>())
-        {
-            var c = string.Equals(it.Badge, "Overdue", StringComparison.OrdinalIgnoreCase) ? "#dc2626" : color;
-            var title = IsHttp(it.Url)
-                ? $"<a href=\"{Enc(it.Url)}\" style=\"color:#0f172a;text-decoration:none;\">{Enc(it.Title)}</a>"
-                : Enc(it.Title);
-            var badge = string.IsNullOrWhiteSpace(it.Badge) ? "" :
-                $"<span style=\"display:inline-block;margin-left:8px;padding:1px 9px;border-radius:999px;background:{Tint(c)};color:{c};font:700 11px/1.6 {Font};text-transform:uppercase;letter-spacing:.04em;\">{Enc(it.Badge)}</span>";
-            p.Append($"<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" style=\"margin-top:10px;border:1px solid #e5e9f2;border-left:4px solid {c};border-radius:8px;\"><tr><td style=\"padding:12px 14px;\">");
-            p.Append($"<div style=\"font:700 15px/1.4 {Font};color:#0f172a;\">{title}{badge}</div>");
-            if (!string.IsNullOrWhiteSpace(it.Sub)) p.Append($"<div style=\"margin-top:2px;font:400 13px/1.5 {Font};color:#64748b;\">{Enc(it.Sub)}</div>");
-            if (!string.IsNullOrWhiteSpace(it.Meta)) p.Append($"<div style=\"margin-top:2px;font:400 12px/1.5 {Font};color:#94a3b8;\">{Enc(it.Meta)}</div>");
-            p.Append("</td></tr></table>");
-        }
-
-        if (!string.IsNullOrWhiteSpace(t.Note))
-            p.Append($"<p style=\"margin:16px 0 0;font:400 13px/1.6 {Font};color:#64748b;\">{Rich(t.Note!)}</p>");
-
-        if (IsHttp(t.ButtonUrl))
-        {
-            var bl = string.IsNullOrWhiteSpace(t.ButtonLabel) ? "Open" : t.ButtonLabel!.Trim();
-            p.Append($"<table role=\"presentation\" cellpadding=\"0\" cellspacing=\"0\" style=\"margin-top:24px;\"><tr><td bgcolor=\"{color}\" style=\"border-radius:8px;background:{color};\">" +
-                     $"<a href=\"{Enc(t.ButtonUrl)}\" style=\"display:inline-block;padding:12px 24px;font:600 15px/1.2 {Font};color:#ffffff;text-decoration:none;border-radius:8px;\">{Enc(bl)}</a></td></tr></table>");
-            p.Append($"<p style=\"margin:14px 0 0;font:400 12px/1.5 {Font};color:#94a3b8;\">If the button does not work, copy this address into your browser:<br/>" +
-                     $"<a href=\"{Enc(t.ButtonUrl)}\" style=\"color:{color};word-break:break-all;\">{Enc(t.ButtonUrl)}</a></p>");
-        }
-
-        var pre = new[] { t.Intro, t.Message, t.Title, subject }.FirstOrDefault(x => !string.IsNullOrWhiteSpace(x)) ?? "";
-        return Layout(brand, subject, color, p.ToString(), pre.Length > 120 ? pre[..120] : pre);
-    }
-
-    /// An email that has no template: plain text gets the full design, ready-made HTML goes inside the card.
-    public static string Wrap(EmailBrand brand, string subject, string body, bool isHtml)
-    {
-        if (!isHtml)
-            return Render(brand, subject, new EmailTemplateDto { Kind = "info", Title = subject, Message = body });
-
-        var inner = $"<div style=\"font:400 15px/1.65 {Font};color:#334155;\">{body}</div>";
-        return Layout(brand, subject, Kinds["info"].Color, inner, subject);
-    }
-
-    private static string Layout(EmailBrand b, string subject, string color, string inner, string pre)
-    {
-        var footer = new StringBuilder();
-        if (!string.IsNullOrWhiteSpace(b.Footer)) footer.Append(Enc(b.Footer));
-        if (IsHttp(b.LinkUrl))
-        {
-            if (footer.Length > 0) footer.Append(" &middot; ");
-            footer.Append($"<a href=\"{Enc(b.LinkUrl)}\" style=\"color:#64748b;\">Open {Enc(b.AppName)}</a>");
-        }
-
-        var sb = new StringBuilder();
-        sb.Append("<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\"/>");
-        sb.Append("<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"/>");
-        sb.Append("<meta name=\"color-scheme\" content=\"light only\"/><meta name=\"supported-color-schemes\" content=\"light only\"/>");
-        sb.Append($"<title>{Enc(subject)}</title></head>");
-        sb.Append("<body style=\"margin:0;padding:0;background:#f3f5fb;\">");
-        sb.Append($"<div data-pre=\"1\" style=\"display:none;max-height:0;overflow:hidden;opacity:0;color:transparent;mso-hide:all;\">{Enc(pre)}</div>");
-        sb.Append("<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" style=\"background:#f3f5fb;\"><tr><td align=\"center\" style=\"padding:28px 12px;\">");
-        sb.Append("<table role=\"presentation\" width=\"600\" cellpadding=\"0\" cellspacing=\"0\" style=\"width:100%;max-width:600px;\">");
-
-        sb.Append($"<tr><td style=\"padding:0 4px 14px;font:700 16px/1.2 {Font};color:#0f172a;\">" +
-                  $"<span style=\"display:inline-block;width:26px;height:26px;line-height:26px;text-align:center;border-radius:7px;background:#4f46e5;color:#ffffff;font-size:14px;vertical-align:middle;\">&#10003;</span>" +
-                  $"<span style=\"vertical-align:middle;margin-left:8px;\">{Enc(b.AppName)}</span></td></tr>");
-
-        sb.Append($"<tr><td style=\"background:#ffffff;border:1px solid #e5e9f2;border-top:4px solid {color};border-radius:12px;padding:28px 30px;\">{inner}</td></tr>");
-
-        sb.Append($"<tr><td style=\"padding:16px 8px 0;text-align:center;font:400 12px/1.6 {Font};color:#94a3b8;\">{footer}</td></tr>");
-        sb.Append("</table></td></tr></table></body></html>");
-        return sb.ToString();
-    }
-
     /// The plain-text version sent next to the HTML (also helps against spam filters).
     public static string HtmlToText(string html)
     {
+        html = Regex.Replace(html ?? "", @"<!--.*?-->", "", RegexOptions.Singleline);
         var s = Regex.Replace(html ?? "",
             @"<head>.*?</head>|<div data-pre=""1""[^>]*>.*?</div>|<(script|style)[^>]*>.*?</\1>", "",
             RegexOptions.Singleline | RegexOptions.IgnoreCase);

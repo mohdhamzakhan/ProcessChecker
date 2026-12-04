@@ -116,6 +116,17 @@ public class EmailService
                 ContentType.TryParse(f.Type, out var parsed) ? parsed : new ContentType("application", "octet-stream"));
         msg.Body = builder.ToMessageBody();
 
+        if (!string.IsNullOrWhiteSpace(_brand.SaveCopyDir))
+        {
+            try
+            {
+                Directory.CreateDirectory(_brand.SaveCopyDir);
+                using var fs = File.Create(Path.Combine(_brand.SaveCopyDir, $"{DateTime.UtcNow:yyyyMMdd-HHmmss}-{log.Id:N}.eml"));
+                msg.WriteTo(fs);
+            }
+            catch (Exception ex) { _log.LogWarning("Could not save a copy of the email: {Msg}", ex.Message); }
+        }
+
         SecureSocketOptions security;
         if (!string.IsNullOrWhiteSpace(_o.Security) && Enum.TryParse<SecureSocketOptions>(_o.Security, true, out var forced))
             security = forced;

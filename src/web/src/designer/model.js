@@ -67,9 +67,10 @@ export const FIELD_TYPES = {
     department: { label: "Department", icon: "users" },
     checkbox: { label: "Checkbox", icon: "checksq" },
     heading: { label: "Section title", icon: "menu" },
+    lookup: { label: "List from database", icon: "database" },
 };
 export const FIELD_ORDER = ["text", "textarea", "number", "calc", "date", "daterange", "time",
-    "select", "radio", "checklist", "department", "checkbox", "heading"];
+    "select", "lookup", "radio", "checklist", "department", "checkbox", "heading"];
 export const slugKey = (s) =>
     (s || "").toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60);
 
@@ -93,6 +94,7 @@ export function newField(type, fields = []) {
         width: "full", help: "", placeholder: "",
         formula: "", decimals: 2, prefix: "", suffix: "",
         showIf: { match: "all", conditions: [] },
+        lookup: { connection: "", schema: "", query: "", valueColumn: "", labelColumn: "", columns: "" },
     };
 }
 
@@ -193,6 +195,11 @@ function fromDefinitionBase(def) {
                 width: f.width || "full", help: f.help || "", placeholder: f.placeholder || "",
                 formula: f.formula || "", decimals: f.decimals ?? 2, prefix: f.prefix || "", suffix: f.suffix || "",
                 showIf: normCond(f.showIf),
+                lookup: {
+                    connection: f.lookup?.connection || "", schema: f.lookup?.schema || "", query: f.lookup?.query || "",
+                    valueColumn: f.lookup?.valueColumn || "", labelColumn: f.lookup?.labelColumn || "",
+                    columns: (f.lookup?.columns || []).join(", "),
+                },
             })),
         })),
         links: (def.links || []).map((l) => ({ uid: uid(), label: l.label || "", url: l.url || "" })),
