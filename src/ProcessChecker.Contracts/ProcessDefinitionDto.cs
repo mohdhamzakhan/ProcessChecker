@@ -21,7 +21,8 @@ public static class StepTypes
 public static class FieldTypes
 {
     public static readonly string[] All =
-       { "text", "textarea", "number", "calc", "date", "daterange", "time", "select", "checkbox", "heading" };
+    { "text", "textarea", "number", "calc", "date", "daterange", "time",
+          "select", "lookup", "radio", "checklist", "checkbox", "heading" };
 }
 
 public static class TriggerTypes
@@ -118,6 +119,18 @@ public class FieldDefinition
     public int? Decimals { get; set; }      // calc: places shown and saved (default 2)
     public string? Prefix { get; set; }     // calc: e.g. Rs
     public string? Suffix { get; set; }     // calc: e.g. per day
+    public RunIfDefinition? ShowIf { get; set; }   // show this field (or section) only when these conditions hold
+    public LookupDefinition? Lookup { get; set; }
+}
+
+public class LookupDefinition
+{
+    public string Connection { get; set; } = "";
+    public string? Schema { get; set; }
+    public string Query { get; set; } = "";             // gives the choices, e.g. SELECT NAME, EMAIL FROM SUPPLIERS WHERE ACTIVE = 1
+    public string ValueColumn { get; set; } = "";       // what is saved as the choice
+    public string? LabelColumn { get; set; }            // what the person sees (default: the value)
+    public List<string> Columns { get; set; } = new();  // columns of the chosen row that are saved as <field>_<COLUMN>
 }
 
 public class DeptApprovers

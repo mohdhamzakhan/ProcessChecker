@@ -2856,3 +2856,131 @@ button.dangerfill {
         padding: 5px 10px;
         font-weight: 700;
     }
+/* ---- 12-part form grid: 1 to 4 columns ---- */
+.ff {
+    max-width: 980px;
+}
+
+.ff-grid {
+    grid-template-columns: repeat(12, minmax(0, 1fr));
+}
+
+.ff-cell {
+    grid-column: span 12;
+}
+
+    .ff-cell.s9 {
+        grid-column: span 9;
+    }
+
+    .ff-cell.s8 {
+        grid-column: span 8;
+    }
+
+    .ff-cell.s6 {
+        grid-column: span 6;
+    }
+
+    .ff-cell.s4 {
+        grid-column: span 4;
+    }
+
+    .ff-cell.s3 {
+        grid-column: span 3;
+    }
+
+@media (max-width: 900px) {
+    .ff-cell.s3, .ff-cell.s4 {
+        grid-column: span 6;
+    }
+}
+
+@media (max-width: 600px) {
+    .ff-cell.s3, .ff-cell.s4, .ff-cell.s6, .ff-cell.s8, .ff-cell.s9 {
+        grid-column: span 12;
+    }
+}
+
+/* ---- radio buttons and checkbox lists ---- */
+.ff-opts {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+    gap: 8px;
+}
+
+.ff-optitem {
+    flex-direction: row;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 12px;
+    background: #fff;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    cursor: pointer;
+    font-weight: 500;
+    transition: .12s;
+}
+
+    .ff-optitem:hover {
+        border-color: #c7d2fe;
+    }
+
+    .ff-optitem.on {
+        border-color: var(--primary);
+        background: var(--primary-soft);
+        color: var(--primary-dark);
+    }
+
+form.ff .ff-optitem input[type] {
+    min-height: 0;
+    width: 18px;
+    height: 18px;
+    padding: 0;
+    flex: none;
+    accent-color: var(--primary);
+}
+
+.ff-cell.bad .ff-optitem {
+    border-color: #fecaca;
+}
+
+/* ---- submitted details on the same grid ---- */
+.ansgrid {
+    grid-template-columns: repeat(12, minmax(0, 1fr));
+}
+
+    .ansgrid > div.a12, .ansgrid > div.sec {
+        grid-column: span 12;
+    }
+
+    .ansgrid > div.a9 {
+        grid-column: span 9;
+    }
+
+    .ansgrid > div.a8 {
+        grid-column: span 8;
+    }
+
+    .ansgrid > div.a6 {
+        grid-column: span 6;
+    }
+
+    .ansgrid > div.a4 {
+        grid-column: span 4;
+    }
+
+    .ansgrid > div.a3 {
+        grid-column: span 3;
+    }
+
+@media (max-width: 900px) {
+    .ansgrid > div.a3, .ansgrid > div.a4 {
+        grid-column: span 6;
+    }
+}
+
+@media (max-width: 600px) {
+    .ansgrid > div.a3, .ansgrid > div.a4, .ansgrid > div.a6, .ansgrid > div.a8, .ansgrid > div.a9 {
+        grid-column: span 12;
+    }
+}

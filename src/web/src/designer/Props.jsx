@@ -2,7 +2,7 @@
 import { api } from "../api";
 import { DropZone, FIELD_MIME, endDrag, startDrag } from "./dnd";
 import {
-    FIELD_ORDER, FIELD_TYPES, STEP_TYPES, availableFields, isEmail, isPlaceholder,
+    FIELD_ORDER, FIELD_TYPES, STEP_TYPES, availableFields, isEmail, isPlaceholder, CHOICE_TYPES,
     newField, slugKey, slugName, unique, placeholderNames, uid, OPS, condSummary, invertConditions, emptyNotify, lanesCount, removeLane
 } from "./model";
 import Icon from "./Icon";
@@ -11,6 +11,7 @@ import { buildLink } from "../links";
 import { useDialogs } from "../Dialogs";
 import { DynamicForm } from "../ui";
 import { identifiers, validate as validateFormula } from "../calc";
+import { FIELD_WIDTHS } from "../formlayout";
 
 const queryHint = (type) =>
     type === "Json" ? "JSONPath, for example $.requests[?(@.status=='new')]"
@@ -193,8 +194,9 @@ function FormPreview({ fields, allowUpload, departments }) {
         f.type === "department" ? { ...f, type: "select", options: (departments || []).filter(Boolean) } : f);
     return (
         <details className="preview">
-            <summary>Preview the form</summary>
-            <DynamicForm fields={shown} allowUpload={allowUpload} preview />
+            <summary>Preview the form (try it: show/hide rules and calculations work)</summary>
+            <DynamicForm key={shown.map((f) => `${f.name}:${f.type}`).join("|")}
+                fields={shown} allowUpload={allowUpload} preview />
         </details>
     );
 }
@@ -254,7 +256,191 @@ function CalcEditor({ f, patch, choices }) {
         </>
     );
 }
-function FieldBuilder({ fields, onChange, extra = [] }) {
+
+const CHOICE_OPS = [["eq", "is"], ["ne", "is not"], ["in", "is one of"], ["notin", "is none of"], ["empty", "is empty"], ["notempty", "is filled in"]];
+const NUM_OPS = [["eq", "equals"], ["ne", "does not equal"], ["gt", "is greater than"], ["gte", "is at least"], ["lt", "is less than"], ["lte", "is at most"], ["empty", "is empty"], ["notempty", "is filled in"]];
+const DATE_OPS = [["eq", "is"], ["gt", "is after"], ["lt", "is before"], ["gte", "is on or after"], ["lte", "is on or before"], ["empty", "is empty"], ["notempty", "is filled in"]];
+const TEXT_OPS = [["eq", "is"], ["ne", "is not"], ["contains", "contains"], ["notcontains", "does not contain"], ["empty", "is empty"], ["notempty", "is filled in"]];
+const OPS_BY_TYPE = {
+    select: CHOICE_OPS, radio: CHOICE_OPS, department: CHOICE_OPS,
+    checklist: [["has", "includes"], ["nothas", "does not include"], ["notempty", "has something selected"], ["empty", "has nothing selected"]],
+    number: NUM_OPS, date: DATE_OPS, time: DATE_OPS,
+};
+
+function ShowIfRow({ c, all, onPatch, onRemove }) {
+    const src = all.find((a) => a.name.toLowerCase() === (c.field || "").toLowerCase());
+    const type = src?.type || "";
+    const options = src?.options || [];
+    const ops = OPS_BY_TYPE[type] || TEXT_OPS;
+    const needsValue = !["empty", "notempty"].includes(c.op);
+    const picked = (c.value || "").split(/[,;]/).map((x) => x.trim()).filter(Boolean);
+    const toggle = (o) =>
+        onPatch({ value: (picked.includes(o) ? picked.filter((x) => x !== o) : [...picked, o]).join(", ") });
+
+    const pickField = (name) => {
+        const s = all.find((a) => a.name === name);
+        const t = s?.type || "";
+        onPatch({ field: name, op: t === "checklist" ? "has" : "eq", value: t === "checkbox" ? "true" : "" });
+    };
+
+    return (
+        <div className="cond">
+            <select value={c.field || ""} onChange={(e) => pickField(e.target.value)}>
+                <option value="">Choose a field…</option>
+                {c.field && !src && <option value={c.field}>{c.field}</option>}
+                <optgroup label="Fields above">
+                    {all.filter((a) => a.group === "above").map((a) => <option key={a.name} value={a.name}>{a.label}</option>)}
+                </optgroup>
+                {all.some((a) => a.group === "earlier") && (
+                    <optgroup label="From earlier steps">
+                        {all.filter((a) => a.group === "earlier").map((a) => <option key={a.name} value={a.name}>{a.label}</option>)}
+                    </optgroup>
+                )}
+            </select>
+
+            {type === "checkbox" ? (
+                <select value={c.value === "false" ? "false" : "true"} onChange={(e) => onPatch({ op: "eq", value: e.target.value })}>
+                    <option value="true">is ticked</option>
+                    <option value="false">is not ticked</option>
+                </select>
+            ) : (
+                <>
+                    <select value={c.op} onChange={(e) => onPatch({ op: e.target.value })}>
+                        {ops.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+                    </select>
+                    {needsValue && options.length > 0 && ["eq", "ne", "has", "nothas"].includes(c.op) && (
+                        <select value={c.value || ""} onChange={(e) => onPatch({ value: e.target.value })}>
+                            <option value="">Choose…</option>
+                            {options.map((o) => <option key={o} value={o}>{o}</option>)}
+                        </select>
+                    )}
+                    {needsValue && options.length > 0 && ["in", "notin"].includes(c.op) && (
+                        <div style={{ flexBasis: "100%" }}>
+                            {options.map((o) => (
+                                <label key={o} className="checkrow">
+                                    <input type="checkbox" checked={picked.includes(o)} onChange={() => toggle(o)} />{o}
+                                </label>
+                            ))}
+                        </div>
+                    )}
+                    {needsValue && !(options.length > 0 && ["eq", "ne", "has", "nothas", "in", "notin"].includes(c.op)) && (
+                        <input value={c.value || ""} placeholder="value" onChange={(e) => onPatch({ value: e.target.value })} />
+                    )}
+                </>
+            )}
+            <button type="button" className="icon danger" title="Remove" onClick={onRemove}><Icon name="x" size={14} /></button>
+        </div>
+    );
+}
+
+function ShowIfEditor({ f, index, fields, earlier, departments, deptField, patch }) {
+    const rule = f.showIf || { match: "all", conditions: [] };
+    const set = (p) => patch(f.uid, { showIf: { ...rule, ...p } });
+    const noun = f.type === "heading" ? "section" : "field";
+
+    const above = fields.slice(0, index)
+        .filter((x) => !["heading", "calc", "daterange"].includes(x.type))
+        .map((x) => ({
+            name: x.type === "department" ? (deptField || "department") : x.name,
+            label: x.label || x.name, type: x.type, group: "above",
+            options: x.type === "department" ? (departments || []).filter(Boolean) : (x.options || []).map((o) => o.trim()).filter(Boolean),
+        }));
+    const seen = new Set(above.map((a) => a.name.toLowerCase()));
+    const before = (earlier || [])
+        .filter((e) => !seen.has(e.name.toLowerCase()))
+        .map((e) => ({ name: e.name, label: `${e.label} (${e.source})`, type: "", options: [], group: "earlier" }));
+    const all = [...above, ...before];
+    const on = rule.conditions.length > 0;
+
+    const add = () => {
+        const first = all[0];
+        set({
+            conditions: [...rule.conditions, {
+                uid: uid(), field: first?.name || "", op: first?.type === "checklist" ? "has" : "eq",
+                value: first?.type === "checkbox" ? "true" : "",
+            }],
+        });
+    };
+    const patchRow = (id, p) => set({ conditions: rule.conditions.map((c) => (c.uid === id ? { ...c, ...p } : c)) });
+
+    return (
+        <div className="sect">
+            <h5>Show or hide</h5>
+            <select value={on ? "when" : "always"}
+                onChange={(e) => (e.target.value === "always" ? set({ conditions: [] }) : !on && add())}>
+                <option value="always">Always show this {noun}</option>
+                <option value="when" disabled={all.length === 0}>Show this {noun} only when…</option>
+            </select>
+            {!on && all.length === 0 && (
+                <p className="muted small">Nothing above can be tested yet. Put a checkbox, radio buttons, a list or a dropdown above this {noun}.</p>
+            )}
+
+            {on && (
+                <>
+                    {rule.conditions.length > 1 && (
+                        <select value={rule.match} onChange={(e) => set({ match: e.target.value })}>
+                            <option value="all">All of these are true</option>
+                            <option value="any">Any of these is true</option>
+                        </select>
+                    )}
+                    {rule.conditions.map((c) => (
+                        <ShowIfRow key={c.uid} c={c} all={all} onPatch={(p) => patchRow(c.uid, p)}
+                            onRemove={() => set({ conditions: rule.conditions.filter((x) => x.uid !== c.uid) })} />
+                    ))}
+                    <button type="button" className="secondary" onClick={add}>+ Add a condition</button>
+                    <p className="muted small">
+                        {f.type === "heading"
+                            ? "A hidden section title hides every field up to the next section title."
+                            : "A hidden field is not asked, not required and not saved."}{" "}
+                        A rule can only look at fields above it.
+                    </p>
+                </>
+            )}
+        </div>
+    );
+}
+
+function LookupEditor({ f, patch, connections, fields }) {
+    const l = f.lookup || {};
+    const set = (p) => patch(f.uid, { lookup: { ...l, ...p } });
+    const conn = connections.find((c) => c.name === l.connection);
+    const [cols, setCols] = useState([]);
+    const listId = `lk-${f.uid}`;
+
+    return (
+        <>
+            <label><span>Data source</span>
+                <select value={l.connection || ""} onChange={(e) => set({ connection: e.target.value, schema: "" })}>
+                    <option value="">-- choose --</option>
+                    {connections.map((c) => <option key={c.name} value={c.name}>{c.name} ({c.type})</option>)}
+                </select></label>
+            <SchemaSelect connection={l.connection} value={l.schema || ""} onChange={(v) => set({ schema: v })} fields={fields} />
+            <label><span>Query that gives the choices</span>
+                <textarea className="code" rows={3} value={l.query || ""} onChange={(e) => set({ query: e.target.value })} /></label>
+            <p className="muted small">
+                {queryHint(conn?.type)} Example: <code>SELECT NAME, EMAIL FROM SUPPLIERS WHERE CATEGORY = 'FLIGHT' ORDER BY NAME</code>
+            </p>
+            {l.connection && l.query && (
+                <TestQuery connection={l.connection} schema={l.schema} query={l.query} onColumns={setCols} />
+            )}
+            <datalist id={listId}>{cols.map((c) => <option key={c} value={c} />)}</datalist>
+            <div className="dur">
+                <label style={{ flex: 1 }}><span>Value column</span>
+                    <input list={listId} value={l.valueColumn || ""} placeholder="NAME" onChange={(e) => set({ valueColumn: e.target.value })} /></label>
+                <label style={{ flex: 1 }}><span>Shown as (optional)</span>
+                    <input list={listId} value={l.labelColumn || ""} placeholder="same as value" onChange={(e) => set({ labelColumn: e.target.value })} /></label>
+            </div>
+            <label><span>Also keep these columns of the chosen row</span>
+                <input list={listId} value={l.columns || ""} placeholder="EMAIL, CONTACT" onChange={(e) => set({ columns: e.target.value })} /></label>
+            <p className="muted small">
+                The chosen value is saved as <code>{`{{${f.name}}}`}</code>. A kept column such as EMAIL is saved as <code>{`{{${f.name}_EMAIL}}`}</code>,
+                so a later step can send an email to the chosen supplier.
+            </p>
+        </>
+    );
+}
+
+function FieldBuilder({ fields, onChange, extra = [], earlier = [], departments = [], deptField = "department", connections = [] }) {
     const [open, setOpen] = useState(null);
 
     const insertAt = (type, at) => {
@@ -284,7 +470,15 @@ function FieldBuilder({ fields, onChange, extra = [] }) {
         patch(f.uid, change);
     };
     const setType = (f, type) =>
-        patch(f.uid, { type, options: type === "select" && f.options.length === 0 ? ["Option 1", "Option 2"] : f.options });
+        patch(f.uid, { type, options: CHOICE_TYPES.includes(type) && f.options.length === 0 ? ["Option 1", "Option 2", "Option 3"] : f.options });
+
+    const applyLayout = (w) =>
+        onChange(fields.map((x) => {
+            if (x.type === "heading") return x;
+            if (x.type === "textarea") return { ...x, width: "full" };
+            if (x.type === "daterange") return { ...x, width: ["third", "quarter"].includes(w) ? "half" : w };
+            return { ...x, width: w };
+        }));
 
 
 
@@ -304,6 +498,15 @@ function FieldBuilder({ fields, onChange, extra = [] }) {
                 ))}
             </div>
 
+            <label><span>Quick layout</span>
+                <select value="" onChange={(e) => e.target.value && applyLayout(e.target.value)}>
+                    <option value="">Set the width of all fields…</option>
+                    <option value="full">1 column</option>
+                    <option value="half">2 columns</option>
+                    <option value="third">3 columns</option>
+                    <option value="quarter">4 columns</option>
+                </select></label>
+
             <div className="flist">
                 {fields.length === 0 && <div className="mini-empty">Drop a control here.</div>}
                 <DropZone mime={FIELD_MIME} label="Insert here" onDrop={(p) => drop(p, 0)} />
@@ -317,7 +520,7 @@ function FieldBuilder({ fields, onChange, extra = [] }) {
                                 <Icon name="grip" size={14} className="grip" />
                                 <span className="ficon"><Icon name={FIELD_TYPES[f.type].icon} size={15} /></span>
                                 <span className="flabel">{f.label || "(no label)"}{f.required && " *"}</span>
-                                <small>{FIELD_TYPES[f.type].label}</small>
+                                <small>{FIELD_TYPES[f.type].label}{f.showIf?.conditions?.length > 0 ? " · conditional" : ""}</small>
                                 <button type="button" className="icon" title="Remove"
                                     onClick={(e) => { e.stopPropagation(); onChange(fields.filter((x) => x.uid !== f.uid)); }}><Icon name="trash" size={15} /></button>
                             </div>
@@ -335,11 +538,10 @@ function FieldBuilder({ fields, onChange, extra = [] }) {
                                         <label><span>Hint inside the box (optional)</span>
                                             <input value={f.placeholder || ""} onChange={(e) => patch(f.uid, { placeholder: e.target.value })} /></label>
                                     )}
-                                    {f.type !== "heading" && f.type !== "daterange" && (
+                                    {f.type !== "heading" && (
                                         <label><span>Width</span>
                                             <select value={f.width || "full"} onChange={(e) => patch(f.uid, { width: e.target.value })}>
-                                                <option value="full">Full width</option>
-                                                <option value="half">Half width (two fields side by side)</option>
+                                                {FIELD_WIDTHS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
                                             </select></label>
                                     )}
                                     {!["heading", "calc"].includes(f.type) && (
@@ -348,23 +550,34 @@ function FieldBuilder({ fields, onChange, extra = [] }) {
                                             Required
                                         </label>
                                     )}
-                                    {f.type === "select" && (
+                                    {CHOICE_TYPES.includes(f.type) && (
                                         <label><span>Options (one per line)</span>
                                             <textarea rows={4} value={f.options.join("\n")}
                                                 onChange={(e) => patch(f.uid, { options: e.target.value.split("\n") })} /></label>
                                     )}
-                                    {f.type === "calc" && <CalcEditor f={f} patch={patch} choices={[...extra, ...numericAbove(fields, i)]} />}
+                                    {f.type === "checklist" && (
+                                        <p className="muted small">
+                                            The ticked items are saved as one text, for example <code>Flight, Hotel</code>.
+                                            To test one choice, use “includes the choice”. Options cannot contain commas.
+                                        </p>
+                                    )}
                                     {f.type === "department" && (
                                         <p className="muted small">
                                             The choices are the departments listed on the Start panel, and the field is named there too.
-                                            Approval steps can then choose their approvers by this department.
                                         </p>
                                     )}
                                     {f.type === "daterange" && (
                                         <p className="muted small">
                                             Creates <code>{`{{${f.name}_from}}`}</code>, <code>{`{{${f.name}_to}}`}</code> and <code>{`{{${f.name}_days}}`}</code>.
+                                            It is shown at least half width.
                                         </p>
                                     )}
+                                    {f.type === "calc" && <CalcEditor f={f} patch={patch} choices={[...extra, ...numericAbove(fields, i)]} />}
+                                    {f.type === "lookup" && <LookupEditor f={f} patch={patch} connections={connections} fields={earlier} />}
+
+                                    <ShowIfEditor f={f} index={i} fields={fields} earlier={earlier}
+                                        departments={departments} deptField={deptField} patch={patch} />
+
                                     {f.type !== "department" && f.type !== "heading" && (
                                         <label><span>Field name (used as <code>{`{{${f.name || "name"}}}`}</code>)</span>
                                             <input value={f.name}
@@ -1033,7 +1246,8 @@ export function StepProps({ step, index, state, change, connections }) {
                         )}
                         <FieldBuilder fields={step.fields} onChange={(f) => patch({ fields: f })}
                             extra={fields.filter((x) => !x.type || x.type === "number" || x.type === "calc")
-                                .map((x) => ({ name: x.name, label: x.label || x.name }))} />
+                                .map((x) => ({ name: x.name, label: x.label || x.name }))}
+                            earlier={fields} departments={state.departments} deptField={state.deptField} connections={connections} />
                         <label className="inline">
                             <input type="checkbox" checked={step.allowUpload} onChange={(e) => patch({ allowUpload: e.target.checked })} />
                             Let the person attach a file to this form

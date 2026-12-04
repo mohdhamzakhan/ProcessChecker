@@ -1,10 +1,13 @@
-﻿import { useId, useMemo, useRef, useState } from "react";
+﻿import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { evaluate, numberFrom, roundHalfUp } from "./calc";
 import { Link } from "react-router-dom";
-import { downloadFile } from "./api";
+import { api, downloadFile } from "./api";
 import Icon from "./designer/Icon";
 import Viewer from "./Viewer";
-import { useDialogs } from "./Dialogs.jsx"
+import { spanOf } from "./formlayout";
+import { computeVisibility } from "./showif";
+import { useDialogs } from "./Dialogs.jsx";
+
 
 // the server sends UTC times without a "Z", so add it before the browser reads them
 const toDate = (d) => {
@@ -122,13 +125,14 @@ const fmtNum = (v, dec) => v.toLocaleString(undefined, { minimumFractionDigits: 
 const filled = (f, v) => {
     if (f.type === "daterange") return !!v[`${f.name}_from`] && !!v[`${f.name}_to`];
     if (f.type === "checkbox") return !!v[f.name];
+    if (f.type === "checklist") return (v[f.name] || []).length > 0;
     return String(v[f.name] ?? "").trim() !== "";
 };
 
-function validateForm(fields, v) {
+function validateForm(fields, v, hidden) {
     const e = {};
     fields.forEach((f) => {
-        if (f.type === "heading" || f.type === "calc") return;
+        if (f.type === "heading" || f.type === "calc" || hidden.has(f.name)) return;
         if (f.type === "daterange") {
             const a = v[`${f.name}_from`], b = v[`${f.name}_to`];
             if (!a && !b) { if (f.required) e[f.name] = "Choose the first and the last day."; }
@@ -136,6 +140,7 @@ function validateForm(fields, v) {
             else if (b < a) e[f.name] = "The last day cannot be before the first day.";
             return;
         }
+        if (f.type === "checklist") { if (f.required && !(v[f.name] || []).length) e[f.name] = "Choose at least one."; return; }
         const val = v[f.name];
         if (f.type === "checkbox") { if (f.required && !val) e[f.name] = "This must be ticked."; return; }
         const t = String(val ?? "").trim();
@@ -145,46 +150,37 @@ function validateForm(fields, v) {
     return e;
 }
 
-/** The results of the calculation fields, worked out from what is typed and from earlier steps. */
-function calcValues(fields, values, context) {
+/** The results of the calculation fields. Hidden fields count as empty (a hidden number counts as 0). */
+function calcValues(fields, eff, context, hidden) {
     const num = {};
     Object.entries(context || {}).forEach(([k, v]) => {
         const n = numberFrom(v);
         if (n !== null) num[k.toLowerCase()] = n;
     });
     fields.forEach((f) => {
-        if (f.type === "number") num[f.name.toLowerCase()] = numberFrom(values[f.name]) ?? 0;   // empty counts as 0
+        if (f.type === "number") num[f.name.toLowerCase()] = numberFrom(eff[f.name]) ?? 0;
         if (f.type === "daterange") {
-            const d = dayCount(values[`${f.name}_from`], values[`${f.name}_to`]);
+            const d = dayCount(eff[`${f.name}_from`], eff[`${f.name}_to`]);
             if (d > 0) num[`${f.name}_days`.toLowerCase()] = d;
         }
     });
     const out = {};
     fields.forEach((f) => {
         if (f.type !== "calc") return;
-        const v = evaluate(
-            f.formula || "",
-            (name) => {
-                const key = name.toLowerCase();
-                const result = num[key] ?? null;
-                return result;
-            }
-        );
+        if (hidden.has(f.name)) { out[f.name] = null; return; }
+        const v = evaluate(f.formula || "", (name) => num[name.toLowerCase()] ?? null);
         const r = v === null ? null : roundHalfUp(v, decimalsOf(f));
         out[f.name] = r;
-        if (r !== null) {
-            num[f.name.toLowerCase()] = r;
-        } else {
-            delete num[f.name.toLowerCase()];
-        }
+        if (r !== null) num[f.name.toLowerCase()] = r; else delete num[f.name.toLowerCase()];
     });
     return out;
 }
 
 const sizeText = (n) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
+const minHalf = (w) => (w === "third" || w === "quarter" ? "half" : w);
 
-/** The form people fill in. `preview` shows it read-only (designer). `context` = values from earlier steps. */
-export function DynamicForm({ fields, allowUpload, onSubmit, busy, submitLabel = "Submit", preview = false, context }) {
+/** The form people fill in. `preview` = the designer's try-it version (no submit). `context` = values of earlier steps. */
+export function DynamicForm({ fields, allowUpload, onSubmit, busy, submitLabel = "Submit", preview = false, context, lookupBase }) {
     const uid = useId();
     const formRef = useRef(null);
     const [values, setValues] = useState(() => {
@@ -192,6 +188,7 @@ export function DynamicForm({ fields, allowUpload, onSubmit, busy, submitLabel =
         fields.forEach((f) => {
             if (f.type === "heading" || f.type === "calc") return;
             if (f.type === "daterange") { v[`${f.name}_from`] = ""; v[`${f.name}_to`] = ""; }
+            else if (f.type === "checklist") v[f.name] = [];
             else v[f.name] = f.type === "checkbox" ? false : "";
         });
         return v;
@@ -200,20 +197,36 @@ export function DynamicForm({ fields, allowUpload, onSubmit, busy, submitLabel =
     const [file, setFile] = useState(null);
     const [drag, setDrag] = useState(false);
 
-    const calcs = useMemo(() => calcValues(fields, values, context), [fields, values, context]);
+    // lists from a data source are loaded from the server when the form opens
+    const lookupNames = useMemo(() => fields.filter((f) => f.type === "lookup").map((f) => f.name), [fields]);
+    const [lists, setLists] = useState({});
+    useEffect(() => {
+        if (preview || !lookupBase || lookupNames.length === 0) return undefined;
+        let off = false;
+        lookupNames.forEach((name) => {
+            setLists((s) => ({ ...s, [name]: { loading: true, options: [] } }));
+            api.get(`${lookupBase}/${encodeURIComponent(name)}`)
+                .then((r) => { if (!off) setLists((s) => ({ ...s, [name]: { loading: false, options: r.options, truncated: r.truncated } })); })
+                .catch((e) => { if (!off) setLists((s) => ({ ...s, [name]: { loading: false, options: [], error: e.message } })); });
+        });
+        return () => { off = true; };
+    }, [lookupNames, lookupBase, preview]);
 
-    // a title starts a new card; the fields before the first title go into the first card
+    const { hidden, eff } = useMemo(() => computeVisibility(fields, values, context), [fields, values, context]);
+    const calcs = useMemo(() => calcValues(fields, eff, context, hidden), [fields, eff, context, hidden]);
+
+    // a section title starts a new card; hidden fields are left out
     const sections = useMemo(() => {
         const list = [{ title: "", help: "", items: [] }];
         fields.forEach((f) => {
             if (f.type === "heading") list.push({ title: f.label, help: f.help, items: [] });
-            else list[list.length - 1].items.push(f);
+            else if (!hidden.has(f.name)) list[list.length - 1].items.push(f);
         });
         return list.filter((s) => s.items.length > 0);
-    }, [fields]);
+    }, [fields, hidden]);
 
-    const needed = fields.filter((f) => f.required && f.type !== "heading" && f.type !== "calc");
-    const left = needed.filter((f) => !filled(f, values)).length;
+    const needed = fields.filter((f) => f.required && f.type !== "heading" && f.type !== "calc" && !hidden.has(f.name));
+    const left = needed.filter((f) => !filled(f, eff)).length;
     const pct = needed.length ? Math.round(((needed.length - left) / needed.length) * 100) : 100;
 
     const fid = (n) => `${uid}-${n}`;
@@ -231,7 +244,7 @@ export function DynamicForm({ fields, allowUpload, onSubmit, busy, submitLabel =
     const submit = (e) => {
         e.preventDefault();
         if (preview) return;
-        const errs = validateForm(fields, values);
+        const errs = validateForm(fields, eff, hidden);
         setErrors(errs);
         const first = fields.find((f) => errs[f.name]);
         if (first) {
@@ -240,17 +253,19 @@ export function DynamicForm({ fields, allowUpload, onSubmit, busy, submitLabel =
             cell?.querySelector("input,select,textarea")?.focus({ preventScroll: true });
             return;
         }
-        onSubmit(values, file);        // calculations are not sent: the server works them out
+        onSubmit(eff, file);        // hidden fields are blank; calculations are worked out again by the server
     };
 
     const wrap = (f, body) => (
-        <div key={f.name} data-field={f.name}
-            className={`ff-cell${f.width === "half" ? " half" : ""}${errors[f.name] ? " bad" : ""}`}>{body}</div>
+        <div key={f.name} data-field={f.name} className={`ff-cell s${spanOf(f.width)}${errors[f.name] ? " bad" : ""}`}>{body}</div>
     );
     const head = (f) => (
         <label className="ff-label" htmlFor={fid(f.name)}>
             {f.label || f.name}{f.required && <b className="ff-req">*</b>}
         </label>
+    );
+    const plainHead = (f) => (
+        <div className="ff-label">{f.label || f.name}{f.required && <b className="ff-req">*</b>}</div>
     );
     const foot = (f) => (
         <>
@@ -265,7 +280,7 @@ export function DynamicForm({ fields, allowUpload, onSubmit, busy, submitLabel =
             return wrap(f, (
                 <div className="ff-calc">
                     <div className="ff-label">{f.label || f.name}</div>
-                    <div className={`ff-calcval${v === null ? " empty" : ""}`}>
+                    <div className={`ff-calcval${v === null || v === undefined ? " empty" : ""}`}>
                         {v === null || v === undefined
                             ? "–"
                             : <>{f.prefix && <small>{f.prefix}</small>}{fmtNum(v, decimalsOf(f))}{f.suffix && <small>{f.suffix}</small>}</>}
@@ -279,7 +294,7 @@ export function DynamicForm({ fields, allowUpload, onSubmit, busy, submitLabel =
             return wrap(f, (
                 <>
                     <label className="ff-check">
-                        <input type="checkbox" id={fid(f.name)} checked={!!values[f.name]} disabled={preview}
+                        <input type="checkbox" id={fid(f.name)} checked={!!values[f.name]}
                             onChange={(e) => set(f.name, e.target.checked)} />
                         <span>{f.label || f.name}{f.required && <b className="ff-req">*</b>}{f.help && <small>{f.help}</small>}</span>
                     </label>
@@ -287,20 +302,57 @@ export function DynamicForm({ fields, allowUpload, onSubmit, busy, submitLabel =
                 </>
             ));
 
+        if (f.type === "radio") {
+            const cur = values[f.name] ?? "";
+            return wrap(f, (
+                <>
+                    {plainHead(f)}
+                    <div className="ff-opts" role="radiogroup">
+                        {(f.options || []).map((o) => (
+                            <label key={o} className={`ff-optitem${cur === o ? " on" : ""}`}>
+                                <input type="radio" name={fid(f.name)} checked={cur === o} onChange={() => set(f.name, o)} />
+                                <span>{o}</span>
+                            </label>
+                        ))}
+                    </div>
+                    {foot(f)}
+                </>
+            ));
+        }
+
+        if (f.type === "checklist") {
+            const picked = values[f.name] || [];
+            const toggle = (o) => set(f.name, picked.includes(o) ? picked.filter((x) => x !== o) : [...picked, o]);
+            return wrap(f, (
+                <>
+                    {plainHead(f)}
+                    <div className="ff-opts">
+                        {(f.options || []).map((o) => (
+                            <label key={o} className={`ff-optitem${picked.includes(o) ? " on" : ""}`}>
+                                <input type="checkbox" checked={picked.includes(o)} onChange={() => toggle(o)} />
+                                <span>{o}</span>
+                            </label>
+                        ))}
+                    </div>
+                    {foot(f)}
+                </>
+            ));
+        }
+
         if (f.type === "daterange") {
             const from = values[`${f.name}_from`] ?? "";
             const to = values[`${f.name}_to`] ?? "";
             const days = dayCount(from, to);
-            return wrap({ ...f, width: "full" }, (
+            return wrap({ ...f, width: minHalf(f.width) }, (
                 <>
-                    <div className="ff-label">{f.label || f.name}{f.required && <b className="ff-req">*</b>}</div>
+                    {plainHead(f)}
                     <div className="ff-range">
                         <div><small>From</small>
-                            <input type="date" id={fid(f.name)} value={from} disabled={preview}
+                            <input type="date" id={fid(f.name)} value={from}
                                 onChange={(e) => setRange(f.name, "from", e.target.value)} /></div>
                         <span className="ff-arrow">→</span>
                         <div><small>To</small>
-                            <input type="date" value={to} min={from || undefined} disabled={preview}
+                            <input type="date" value={to} min={from || undefined}
                                 onChange={(e) => setRange(f.name, "to", e.target.value)} /></div>
                     </div>
                     {days > 0 && <div className="ff-days">{days} day{days === 1 ? "" : "s"}</div>}
@@ -310,11 +362,23 @@ export function DynamicForm({ fields, allowUpload, onSubmit, busy, submitLabel =
         }
 
         const common = {
-            id: fid(f.name), disabled: preview, value: values[f.name] ?? "", "aria-invalid": !!errors[f.name],
+            id: fid(f.name), value: values[f.name] ?? "", "aria-invalid": !!errors[f.name],
             onChange: (e) => set(f.name, e.target.value),
         };
         let control;
-        if (f.type === "textarea") control = <textarea rows={3} placeholder={f.placeholder || undefined} {...common} />;
+        if (f.type === "lookup") {
+            const L = lists[f.name] || { loading: !preview, options: [] };
+            control = (
+                <select {...common} disabled={preview || L.loading}>
+                    <option value="">
+                        {preview ? "Loaded from the database when the form opens"
+                            : L.loading ? "Loading…" : L.options.length ? "Select…" : "No choices found"}
+                    </option>
+                    {L.options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+                </select>
+            );
+        }
+        else if (f.type === "textarea") control = <textarea rows={3} placeholder={f.placeholder || undefined} {...common} />;
         else if (f.type === "select")
             control = (
                 <select {...common}>
@@ -326,7 +390,14 @@ export function DynamicForm({ fields, allowUpload, onSubmit, busy, submitLabel =
         else if (f.type === "date") control = <input type="date" {...common} />;
         else if (f.type === "time") control = <input type="time" {...common} />;
         else control = <input type="text" placeholder={f.placeholder || undefined} {...common} />;
-        return wrap(f, <>{head(f)}{control}{foot(f)}</>);
+        return wrap(f, (
+            <>
+                {head(f)}{control}
+                {f.type === "lookup" && lists[f.name]?.error && <div className="ff-err">{lists[f.name].error}</div>}
+                {f.type === "lookup" && lists[f.name]?.truncated && <div className="ff-help">Showing the first 500 choices.</div>}
+                {foot(f)}
+            </>
+        ));
     };
 
     return (
@@ -345,7 +416,7 @@ export function DynamicForm({ fields, allowUpload, onSubmit, busy, submitLabel =
                 </section>
             ))}
 
-            {allowUpload && (
+            {allowUpload && !preview && (
                 <section className="ff-sec">
                     <div className="ff-label">Attachment <span className="ff-opt">optional</span></div>
                     <label className={`ff-drop${drag ? " over" : ""}${file ? " has" : ""}`}
@@ -354,9 +425,9 @@ export function DynamicForm({ fields, allowUpload, onSubmit, busy, submitLabel =
                         onDrop={(e) => {
                             e.preventDefault(); setDrag(false);
                             const dropped = e.dataTransfer.files?.[0];
-                            if (dropped && !preview) setFile(dropped);
+                            if (dropped) setFile(dropped);
                         }}>
-                        <input type="file" hidden disabled={preview} onChange={(e) => setFile(e.target.files[0] || null)} />
+                        <input type="file" hidden onChange={(e) => setFile(e.target.files[0] || null)} />
                         {file ? (
                             <>
                                 <span><b>{file.name}</b> <small>{sizeText(file.size)}</small></span>
@@ -389,6 +460,8 @@ export function DynamicForm({ fields, allowUpload, onSubmit, busy, submitLabel =
         </form>
     );
 }
+
+
 
 const fmtDay = (s) => {
     const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(s || ""));
@@ -427,31 +500,44 @@ function answerText(f, v) {
     }
 }
 
+function answerFields(fields, hidden) {
+    const out = [];
+    (fields || []).forEach((f) => {
+        if (f.type === "heading") out.push(f);
+        else if (!hidden.has(String(f.name).toLowerCase())) out.push(f);
+    });
+    // drop a section title that has no visible answer after it
+    return out.filter((f, i) => f.type !== "heading" || (out[i + 1] && out[i + 1].type !== "heading"));
+}
+
 export function Answers({ steps }) {
     const done = steps.filter((s) => s.type === "Form" && s.status === "Completed" && s.output?.values);
     if (done.length === 0) return null;
     return (
         <div className="panel">
             <h3>Submitted details</h3>
-            {done.map((s) => (
-                <div key={s.id} className="ans">
-                    <div className="anshead">
-                        <b>{s.name}</b>
-                        <small className="muted">{s.actionBy ? `by ${s.actionBy}` : ""}{s.completedAt ? ` · ${fmt(s.completedAt)}` : ""}</small>
+            {done.map((s) => {
+                const hidden = new Set((s.output.hidden || []).map((n) => String(n).toLowerCase()));
+                return (
+                    <div key={s.id} className="ans">
+                        <div className="anshead">
+                            <b>{s.name}</b>
+                            <small className="muted">{s.actionBy ? `by ${s.actionBy}` : ""}{s.completedAt ? ` · ${fmt(s.completedAt)}` : ""}</small>
+                        </div>
+                        <dl className="ansgrid">
+                            {answerFields(s.fields, hidden).map((f) =>
+                                f.type === "heading" ? (
+                                    <div key={f.name} className="a12 sec"><dt>{f.label}</dt></div>
+                                ) : (
+                                    <div key={f.name} className={`a${spanOf(f.type === "textarea" ? "full" : f.width)}`}>
+                                        <dt>{f.label || f.name}</dt>
+                                        <dd>{answerText(f, s.output.values)}</dd>
+                                    </div>
+                                ))}
+                        </dl>
                     </div>
-                    <dl className="ansgrid">
-                        {(s.fields || []).map((f) =>
-                            f.type === "heading" ? (
-                                <div key={f.name} className="sec"><dt>{f.label}</dt></div>
-                            ) : (
-                                <div key={f.name} className={f.width === "half" && f.type !== "textarea" ? "" : "full"}>
-                                    <dt>{f.label || f.name}</dt>
-                                    <dd>{answerText(f, s.output.values)}</dd>
-                                </div>
-                            ))}
-                    </dl>
-                </div>
-            ))}
+                );
+            })}
         </div>
     );
 }

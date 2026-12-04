@@ -18,7 +18,7 @@ public class DefinitionValidator
     private static readonly Regex LinkUrlStart =
     new(@"^https?://[^/?#{}\s]+(?=[/?#]|$)", RegexOptions.IgnoreCase | RegexOptions.Compiled);
     private static readonly string[] CondOps =
-    { "eq", "ne", "gt", "gte", "lt", "lte", "contains", "notcontains", "in", "notin", "empty", "notempty" };
+     { "eq", "ne", "gt", "gte", "lt", "lte", "contains", "notcontains", "in", "notin", "empty", "notempty", "has", "nothas" };
     private static readonly Regex CondField = new(@"^[\w.\-]+$", RegexOptions.Compiled);
 
 
@@ -342,8 +342,12 @@ public class DefinitionValidator
             if (!FieldTypes.All.Contains(f.Type))
                 errors.Add($"{p}: field '{f.Name}' has unknown type '{f.Type}'.");
 
-            if (f.Type == "select" && f.Options.Count == 0)
-                errors.Add($"{p}: select field '{f.Name}' needs options.");
+            if (f.Type is "select" or "radio" or "checklist" && f.Options.Count == 0)
+                errors.Add($"{p}: the field '{f.Name}' needs options.");
+            if (f.Type == "checklist" && f.Options.Any(o => o.Contains(',') || o.Contains(';')))
+                errors.Add($"{p}: the options of '{f.Name}' cannot contain commas or semicolons.");
+            if (f.ShowIf is { Conditions.Count: > 0 })
+                CheckConditions(f.ShowIf, $"{p} (field '{f.Name}')", errors);
             if (f.Type == "calc")
             {
                 if (Calc.Validate(f.Formula, out _) is { } why)
@@ -352,7 +356,23 @@ public class DefinitionValidator
                 if ((f.Prefix?.Length ?? 0) > 10 || (f.Suffix?.Length ?? 0) > 10)
                     errors.Add($"{p}: the prefix and suffix of '{f.Name}' can be at most 10 characters.");
             }
-            if (f.Width is not (null or "" or "full" or "half")) errors.Add($"{p}: the width of '{f.Name}' must be full or half.");
+            if (f.Type == "lookup")
+            {
+                var l = f.Lookup;
+                if (l is null || string.IsNullOrWhiteSpace(l.Connection) || string.IsNullOrWhiteSpace(l.Query) || string.IsNullOrWhiteSpace(l.ValueColumn))
+                    errors.Add($"{p}: the list '{f.Name}' needs a data source, a query and the value column.");
+                else
+                {
+                    if (l.Query.Length > 2000) errors.Add($"{p}: the query of '{f.Name}' is too long.");
+                    if (!CondField.IsMatch(l.ValueColumn.Trim())) errors.Add($"{p}: the value column of '{f.Name}' is not valid.");
+                    if (!string.IsNullOrWhiteSpace(l.LabelColumn) && !CondField.IsMatch(l.LabelColumn.Trim()))
+                        errors.Add($"{p}: the label column of '{f.Name}' is not valid.");
+                    if (l.Columns.Count > 10 || l.Columns.Any(c => !CondField.IsMatch(c.Trim())))
+                        errors.Add($"{p}: 'also keep' of '{f.Name}' must be up to 10 column names.");
+                }
+            }
+            if (f.Width is not (null or "" or "full" or "threequarters" or "twothirds" or "half" or "third" or "quarter"))
+                errors.Add($"{p}: the width of '{f.Name}' is not valid.");
             if ((f.Help?.Length ?? 0) > 300) errors.Add($"{p}: the help text of '{f.Name}' is too long (300 characters).");
             if ((f.Placeholder?.Length ?? 0) > 100) errors.Add($"{p}: the hint of '{f.Name}' is too long (100 characters).");
         }

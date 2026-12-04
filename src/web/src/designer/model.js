@@ -13,6 +13,8 @@ export const OPS = {
     notin: { label: "is none of (comma separated)", short: "is none of", needsValue: true, not: "in" },
     empty: { label: "is empty", short: "is empty", needsValue: false, not: "notempty" },
     notempty: { label: "is not empty", short: "is filled in", needsValue: false, not: "empty" },
+    has: { label: "includes the choice", short: "includes", needsValue: true, not: "nothas" },
+    nothas: { label: "does not include the choice", short: "doesn't include", needsValue: true, not: "has" },
 };
 
 export const condSummary = (r) =>
@@ -49,6 +51,8 @@ export const STEP_GROUPS = [
 ];
 
 
+export const CHOICE_TYPES = ["select", "radio", "checklist"];
+
 export const FIELD_TYPES = {
     text: { label: "Text", icon: "type" },
     textarea: { label: "Text area", icon: "align" },
@@ -58,12 +62,14 @@ export const FIELD_TYPES = {
     daterange: { label: "Date range", icon: "calendar" },
     time: { label: "Time", icon: "clock" },
     select: { label: "Dropdown", icon: "dropdown" },
+    radio: { label: "Radio buttons", icon: "radio" },
+    checklist: { label: "Checkbox list", icon: "listcheck" },
     department: { label: "Department", icon: "users" },
     checkbox: { label: "Checkbox", icon: "checksq" },
     heading: { label: "Section title", icon: "menu" },
 };
-export const FIELD_ORDER = ["text", "textarea", "number", "calc", "date", "daterange", "time", "select", "department", "checkbox", "heading"];
-
+export const FIELD_ORDER = ["text", "textarea", "number", "calc", "date", "daterange", "time",
+    "select", "radio", "checklist", "department", "checkbox", "heading"];
 export const slugKey = (s) =>
     (s || "").toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60);
 
@@ -83,9 +89,10 @@ export function newField(type, fields = []) {
     return {
         uid: uid(), type, label: meta.label, name: unique(slugName(meta.label), taken, "_"),
         nameAuto: true, required: type === "department",
-        options: type === "select" ? ["Option 1", "Option 2"] : [],
+        options: CHOICE_TYPES.includes(type) ? ["Option 1", "Option 2", "Option 3"] : [],
         width: "full", help: "", placeholder: "",
         formula: "", decimals: 2, prefix: "", suffix: "",
+        showIf: { match: "all", conditions: [] },
     };
 }
 
@@ -185,6 +192,7 @@ function fromDefinitionBase(def) {
                 required: !!f.required, options: f.options || [], nameAuto: false,
                 width: f.width || "full", help: f.help || "", placeholder: f.placeholder || "",
                 formula: f.formula || "", decimals: f.decimals ?? 2, prefix: f.prefix || "", suffix: f.suffix || "",
+                showIf: normCond(f.showIf),
             })),
         })),
         links: (def.links || []).map((l) => ({ uid: uid(), label: l.label || "", url: l.url || "" })),
@@ -221,18 +229,37 @@ function toDefinitionBase(s) {
                     fields: st.fields.map((f) => {
                         const dept = f.type === "department";
                         const calc = f.type === "calc";
+                        const rule = f.showIf?.conditions?.filter((c) => (c.field || "").trim());
                         return {
                             name: dept ? (s.deptField || "department").trim() : f.name,
-                            label: f.label, type: dept ? "select" : f.type, required: calc ? false : !!f.required,
+                            label: f.label, type: dept ? "select" : f.type, required: calc || f.type === "heading" ? false : !!f.required,
                             options: dept ? (s.departments || []).map((x) => x.trim()).filter(Boolean)
-                                : f.type === "select" ? f.options.map((o) => o.trim()).filter(Boolean) : [],
-                            width: f.width === "half" ? "half" : undefined,
+                                : CHOICE_TYPES.includes(f.type) ? f.options.map((o) => o.trim()).filter(Boolean) : [],
+                            width: f.width && f.width !== "full" ? f.width : undefined,
                             help: f.help?.trim() || undefined,
                             placeholder: f.placeholder?.trim() || undefined,
                             formula: calc ? (f.formula || "").trim() : undefined,
                             decimals: calc ? Number(f.decimals ?? 2) : undefined,
                             prefix: calc ? f.prefix?.trim() || undefined : undefined,
                             suffix: calc ? f.suffix?.trim() || undefined : undefined,
+                            showIf: rule?.length
+                                ? {
+                                    match: f.showIf.match === "any" ? "any" : "all",
+                                    conditions: rule.map((c) => ({
+                                        field: c.field.trim(), op: c.op, value: OPS[c.op]?.needsValue ? String(c.value ?? "") : undefined,
+                                    })),
+                                }
+                                : undefined,
+                            lookup: f.type === "lookup"
+                                ? {
+                                    connection: f.lookup?.connection || "",
+                                    schema: f.lookup?.schema?.trim() || undefined,
+                                    query: (f.lookup?.query || "").trim(),
+                                    valueColumn: (f.lookup?.valueColumn || "").trim(),
+                                    labelColumn: f.lookup?.labelColumn?.trim() || undefined,
+                                    columns: (f.lookup?.columns || "").split(/[,;\s]+/).map((c) => c.trim()).filter(Boolean),
+                                }
+                                : undefined,
                         };
                     }),
                 };
@@ -358,6 +385,12 @@ export function availableFields(state, index) {
     state.steps.slice(0, index).forEach((s) => {
         if (s.type === "Form") s.fields.forEach((f) => {
             if (f.type === "heading") return;
+            if (f.type === "lookup") {
+                add(f.name, f.label, s.name, f.type);
+                (f.lookup?.columns || "").split(/[,;\s]+/).filter(Boolean)
+                    .forEach((c) => add(`${f.name}_${c}`, `${f.label}: ${c}`, s.name));
+                return;
+            }
             if (f.type === "daterange") {
                 add(`${f.name}_from`, `${f.label} (from)`, s.name, "date");
                 add(`${f.name}_to`, `${f.label} (to)`, s.name, "date");
@@ -379,6 +412,16 @@ export const isEmail = (t) => EMAIL.test(t);
 export const isPlaceholder = (t) => PLACE.test(t);
 const recipients = (s) => (s || "").split(/[;,]/).map((x) => x.trim()).filter(Boolean);
 const recipientOk = (t) => EMAIL.test(t) || t.includes("{{");
+
+function showIfIssues(st, f, label, out) {
+    const me = st.fields.indexOf(f);
+    (f.showIf?.conditions || []).forEach((c, n) => {
+        if (!(c.field || "").trim()) { out.push(`"${label}": show-condition ${n + 1} needs a field.`); return; }
+        const at = st.fields.findIndex((x) => (x.name || "").toLowerCase() === c.field.trim().toLowerCase());
+        if (at >= me && at >= 0) out.push(`"${label}": it depends on a field that comes after it. Move that field above.`);
+        if (OPS[c.op]?.needsValue && !String(c.value ?? "").trim()) out.push(`"${label}": show-condition ${n + 1} needs a value.`);
+    });
+}
 
 export function stepIssues(st, all, depts = []) {
     const out = [];
@@ -420,7 +463,18 @@ export function stepIssues(st, all, depts = []) {
             const names = new Set();
             for (const f of st.fields) {
                 const label = f.label || f.name || "A field";
-                if (f.type === "heading") { if (!(f.label || "").trim()) out.push("A section title needs some text."); continue; }
+                if (f.type === "heading") {
+                    if (!(f.label || "").trim()) out.push("A section title needs some text.");
+                    showIfIssues(st, f, f.label || "A section", out);
+                    continue;
+                }
+                showIfIssues(st, f, label, out);
+                if (f.type === "lookup") {
+                    const l = f.lookup || {};
+                    if (!l.connection) out.push(`"${label}": choose the data source.`);
+                    if (!(l.query || "").trim()) out.push(`"${label}": write the query that gives the choices.`);
+                    if (!(l.valueColumn || "").trim()) out.push(`"${label}": say which column holds the value.`);
+                }
                 if (f.type === "calc") {
                     const why = validateFormula(f.formula);
                     if (why) out.push(`"${label}": ${why}.`);
@@ -429,8 +483,11 @@ export function stepIssues(st, all, depts = []) {
                 if (!f.name || !/^[\w.\-]+$/.test(f.name)) out.push(`"${label}" needs a valid field name.`);
                 else if (names.has(f.name)) out.push(`Two fields share the name "${f.name}".`);
                 else names.add(f.name);
-                if (f.type === "select" && f.options.map((o) => o.trim()).filter(Boolean).length === 0)
-                    out.push(`"${label}" needs at least one option.`);
+                if (CHOICE_TYPES.includes(f.type)) {
+                    const opts = f.options.map((o) => o.trim()).filter(Boolean);
+                    if (opts.length === 0) out.push(`"${label}" needs at least one option.`);
+                    if (f.type === "checklist" && opts.some((o) => /[,;]/.test(o))) out.push(`The options of "${label}" cannot contain commas or semicolons.`);
+                }
             }
             break;
         }

@@ -43,6 +43,8 @@ public static class Conditions
             "gte" => actual.Length > 0 && expected.Length > 0 && Compare(actual, expected) >= 0,
             "lt" => actual.Length > 0 && expected.Length > 0 && Compare(actual, expected) < 0,
             "lte" => actual.Length > 0 && expected.Length > 0 && Compare(actual, expected) <= 0,
+            "has" => Items(actual).Any(x => Same(x, expected)),
+            "nothas" => !Items(actual).Any(x => Same(x, expected)),
             _ => false
         };
 
@@ -60,6 +62,8 @@ public static class Conditions
             "notcontains" => $"not to contain '{expected}'",
             "in" => $"to be one of '{expected}'",
             "notin" => $"to be none of '{expected}'",
+            "has" => $"to include '{expected}'",
+            "nothas" => $"not to include '{expected}'",
             _ => "to match"
         };
         return (ok, $"{c.Field} is '{actual}', the condition needs it {needs}");

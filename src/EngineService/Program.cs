@@ -595,6 +595,33 @@ app.MapPost("/api/instances/{id:guid}/steps/{stepKey}/age", async (
     return Results.Ok(new { s.StartedAt, s.DueAt, s.EscalateAt });
 });
 
+app.MapGet("/api/instances/{id:guid}/steps/{stepKey}/lookup/{field}", async (
+    HttpContext http, Guid id, string stepKey, string field,
+    EngineDb db, ConnectorClient conn, CancellationToken ct) =>
+{
+    if (!await db.CanWorkAsync(http, id, ct))
+        return Results.Json(new { error = "You do not have access to this request." }, statusCode: 403);
+
+    var inst = await db.Instances.AsNoTracking().FirstOrDefaultAsync(i => i.Id == id, ct);
+    if (inst is null) return Results.NotFound();
+
+    var def = System.Text.Json.JsonSerializer.Deserialize<ProcessDefinitionDto>(
+        inst.DefinitionJson, new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web));
+    var f = def?.Steps.FirstOrDefault(s => s.Key == stepKey)?.Fields
+        .FirstOrDefault(x => x.Type == "lookup" && string.Equals(x.Name, field, StringComparison.OrdinalIgnoreCase));
+    if (f?.Lookup is null) return Results.NotFound();
+
+    try
+    {
+        var r = await Lookups.LoadAsync(conn, f.Lookup, DataBag.FromJson(inst.DataJson), ct);
+        return Results.Ok(new { options = r.Options, truncated = r.Truncated });
+    }
+    catch (Exception ex) when (ex is not OperationCanceledException)
+    {
+        return Results.BadRequest(new { error = ex.Message });
+    }
+});
+
 app.Run();
 
 static async Task EnsureObjectsAsync(EngineDb db, System.Data.Common.DbConnection conn)

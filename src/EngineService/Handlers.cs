@@ -173,6 +173,37 @@ public class FormHandler : IStepHandler
 {
     private static readonly Regex TimeRx = new(@"^(?<h>[01]?\d|2[0-3]):(?<m>[0-5]\d)(:[0-5]\d)?$", RegexOptions.Compiled);
     private readonly TaskMailer _tasks;
+    private readonly ConnectorClient _conn;
+    public FormHandler(TaskMailer tasks, ConnectorClient conn) { _tasks = tasks; _conn = conn; }
+
+    public string Type => StepTypes.Form;
+
+
+    public Task<StepResult> StartAsync(StepContext ctx, CancellationToken ct) =>
+        _tasks.StartAssignedAsync(ctx, ct);
+
+    private static string Get(Dictionary<string, JsonElement> v, string key) =>
+        v.TryGetValue(key, out var el) ? DataBag.Text(el).Trim() : "";
+
+    // a checkbox list arrives as an array (a plain "A, B" text is accepted too)
+    private static List<string> GetList(Dictionary<string, JsonElement> v, string key)
+    {
+        if (!v.TryGetValue(key, out var el)) return new List<string>();
+        if (el.ValueKind == JsonValueKind.Array)
+            return el.EnumerateArray().Select(x => DataBag.Text(x).Trim()).Where(x => x.Length > 0)
+                .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        var t = DataBag.Text(el).Trim();
+        return t.Length == 0 ? new List<string>()
+            : t.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList();
+    }
+
+    private static bool TryDay(string text, out DateTime day)
+    {
+        var ok = DateTime.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.None, out var dt);
+        day = dt.Date;
+        return ok;
+    }
+
     private static decimal? ToNumber(object? v)
     {
         if (v is decimal d) return d;
@@ -181,22 +212,6 @@ public class FormHandler : IStepHandler
         if (v is double db) return (decimal)db;
         if (v is string s && decimal.TryParse(s.Trim(), NumberStyles.Number, CultureInfo.InvariantCulture, out var p)) return p;
         return null;
-    }
-    public FormHandler(TaskMailer tasks) => _tasks = tasks;
-
-    public string Type => StepTypes.Form;
-
-    public Task<StepResult> StartAsync(StepContext ctx, CancellationToken ct) =>
-        _tasks.StartAssignedAsync(ctx, ct);
-
-    private static string Get(Dictionary<string, JsonElement> v, string key) =>
-        v.TryGetValue(key, out var el) ? DataBag.Text(el).Trim() : "";
-
-    private static bool TryDay(string text, out DateTime day)
-    {
-        var ok = DateTime.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.None, out var dt);
-        day = dt.Date;
-        return ok;
     }
 
     public Task<StepResult> ActAsync(StepContext ctx, StepAction a, CancellationToken ct)
@@ -209,12 +224,42 @@ public class FormHandler : IStepHandler
         var values = new Dictionary<string, JsonElement>(
             a.Values ?? new Dictionary<string, JsonElement>(), StringComparer.OrdinalIgnoreCase);
 
+        // what the show/hide rules see: everything collected so far, plus what is being submitted
+        var scope = DataBag.FromJson(ctx.Data.ToJson());
+        var hiddenNames = new List<string>();
+        var sectionHidden = false;
+
+        void Put(string key, object? value) { clean[key] = value; scope.Set(key, value); }
+        bool Shown(RunIfDefinition? rule) =>
+            rule is not { Conditions.Count: > 0 } || Conditions.Evaluate(rule, scope).Pass;
+
         foreach (var f in ctx.Def.Fields)
         {
-            if (f.Type is "heading" or "calc") continue;
+            if (f.Type == "heading")
+            {
+                sectionHidden = !Shown(f.ShowIf);       // a hidden title hides its whole section
+                continue;
+            }
+
+            // a hidden field is not asked, not checked and saved as blank
+            if (sectionHidden || !Shown(f.ShowIf))
+            {
+                hiddenNames.Add(f.Name);
+                switch (f.Type)
+                {
+                    case "calc": break;                 // saved as blank below
+                    case "checkbox": Put(f.Name, false); break;
+                    case "daterange":
+                        Put(f.Name + "_from", ""); Put(f.Name + "_to", ""); Put(f.Name + "_days", ""); Put(f.Name, "");
+                        break;
+                    default: Put(f.Name, ""); break;
+                }
+                continue;
+            }
+
+            if (f.Type == "calc") continue;
             var label = string.IsNullOrWhiteSpace(f.Label) ? f.Name : f.Label;
 
-            // date range: the form sends <name>_from and <name>_to; we save _from, _to, _days and the text "from to to"
             if (f.Type == "daterange")
             {
                 var fromText = Get(values, f.Name + "_from");
@@ -222,7 +267,7 @@ public class FormHandler : IStepHandler
                 if (fromText.Length == 0 && toText.Length == 0)
                 {
                     if (f.Required) errors.Add($"{label}: choose the first and the last day.");
-                    else { clean[f.Name + "_from"] = ""; clean[f.Name + "_to"] = ""; clean[f.Name + "_days"] = ""; clean[f.Name] = ""; }
+                    else { Put(f.Name + "_from", ""); Put(f.Name + "_to", ""); Put(f.Name + "_days", ""); Put(f.Name, ""); }
                     continue;
                 }
                 if (fromText.Length == 0 || toText.Length == 0) { errors.Add($"{label}: give both the first and the last day."); continue; }
@@ -231,10 +276,24 @@ public class FormHandler : IStepHandler
 
                 var from = d1.ToString("yyyy-MM-dd");
                 var to = d2.ToString("yyyy-MM-dd");
-                clean[f.Name + "_from"] = from;
-                clean[f.Name + "_to"] = to;
-                clean[f.Name + "_days"] = (d2 - d1).Days + 1;
-                clean[f.Name] = $"{from} to {to}";
+                Put(f.Name + "_from", from);
+                Put(f.Name + "_to", to);
+                Put(f.Name + "_days", (d2 - d1).Days + 1);
+                Put(f.Name, $"{from} to {to}");
+                continue;
+            }
+
+            if (f.Type == "checklist")
+            {
+                var picked = new List<string>();
+                foreach (var item in GetList(values, f.Name))
+                {
+                    var o = f.Options.FirstOrDefault(x => x.Equals(item, StringComparison.OrdinalIgnoreCase));
+                    if (o == null) errors.Add($"{label}: '{item}' is not one of the choices.");
+                    else if (!picked.Contains(o)) picked.Add(o);
+                }
+                if (picked.Count == 0 && f.Required) errors.Add($"{label}: choose at least one.");
+                Put(f.Name, string.Join(", ", picked));
                 continue;
             }
 
@@ -244,52 +303,55 @@ public class FormHandler : IStepHandler
             {
                 var ticked = text.ToLowerInvariant() is "true" or "1" or "yes" or "on";
                 if (f.Required && !ticked) errors.Add($"{label} must be ticked.");
-                clean[f.Name] = ticked;
+                Put(f.Name, ticked);
                 continue;
             }
 
             if (text.Length == 0)
             {
                 if (f.Required) errors.Add($"{label} is required.");
-                else clean[f.Name] = "";
+                else Put(f.Name, "");
                 continue;
             }
 
             switch (f.Type)
             {
                 case "number":
-                    if (decimal.TryParse(text, NumberStyles.Number, CultureInfo.InvariantCulture, out var num))
-                        clean[f.Name] = num;
+                    if (decimal.TryParse(text, NumberStyles.Number, CultureInfo.InvariantCulture, out var num)) Put(f.Name, num);
                     else errors.Add($"{label} must be a number.");
                     break;
 
                 case "date":
-                    if (TryDay(text, out var day)) clean[f.Name] = day.ToString("yyyy-MM-dd");
+                    if (TryDay(text, out var day)) Put(f.Name, day.ToString("yyyy-MM-dd"));
                     else errors.Add($"{label} must be a valid date.");
                     break;
 
                 case "time":
                     var tm = TimeRx.Match(text);
-                    if (tm.Success) clean[f.Name] = $"{int.Parse(tm.Groups["h"].Value):00}:{tm.Groups["m"].Value}";
+                    if (tm.Success) Put(f.Name, $"{int.Parse(tm.Groups["h"].Value):00}:{tm.Groups["m"].Value}");
                     else errors.Add($"{label} must be a time such as 14:30.");
                     break;
 
                 case "select":
+                case "radio":
                     var match = f.Options.FirstOrDefault(o => o.Equals(text, StringComparison.OrdinalIgnoreCase));
                     if (match == null) errors.Add($"{label} must be one of: {string.Join(", ", f.Options)}.");
-                    else clean[f.Name] = match;
+                    else Put(f.Name, match);
                     break;
 
                 default:
-                    clean[f.Name] = text;
+                    Put(f.Name, text);
                     break;
             }
         }
+
         // calculations are worked out here, never taken from the browser
         var numberFields = ctx.Def.Fields.Where(x => x.Type == "number")
             .Select(x => x.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
         foreach (var f in ctx.Def.Fields.Where(x => x.Type == "calc"))
         {
+            if (hiddenNames.Contains(f.Name, StringComparer.OrdinalIgnoreCase)) { clean[f.Name] = ""; continue; }
+
             var result = Calc.Evaluate(f.Formula, name =>
             {
                 if (clean.TryGetValue(name, out var cv))
@@ -301,6 +363,31 @@ public class FormHandler : IStepHandler
             });
             var places = Math.Clamp(f.Decimals ?? 2, 0, 6);
             clean[f.Name] = result is null ? (object)"" : decimal.Round(result.Value, places, MidpointRounding.AwayFromZero);
+        }
+        // lists from a data source: the choice must really be in the list, and the columns asked for are saved too
+        foreach (var f in ctx.Def.Fields.Where(x => x.Type == "lookup" && x.Lookup != null))
+        {
+            if (hiddenNames.Contains(f.Name, StringComparer.OrdinalIgnoreCase)) continue;
+            var chosen = clean.TryGetValue(f.Name, out var cv) ? cv?.ToString() ?? "" : "";
+            if (chosen.Length == 0) continue;                 // nothing chosen (a required list is reported above)
+            var label = string.IsNullOrWhiteSpace(f.Label) ? f.Name : f.Label;
+            var valueCol = f.Lookup!.ValueColumn.Trim();
+
+            try
+            {
+                var res = await Lookups.LoadAsync(_conn, f.Lookup, scope, ct);
+                var row = res.Rows.FirstOrDefault(r =>
+                    r.TryGetValue(valueCol, out var v) && DataBag.Text(v).Trim().Equals(chosen, StringComparison.OrdinalIgnoreCase));
+                if (row is null) { errors.Add($"{label}: '{chosen}' is not in the list."); continue; }
+
+                Put(f.Name, DataBag.Text(row[valueCol]).Trim());
+                foreach (var c in f.Lookup.Columns.Select(x => x.Trim()).Where(x => x.Length > 0))
+                    if (row.TryGetValue(c, out var cell)) Put($"{f.Name}_{c}", DataBag.Text(cell).Trim());
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                errors.Add($"{label}: the list could not be checked. {ex.Message}");
+            }
         }
 
         if (a.Files is { Count: > 0 })
@@ -321,7 +408,7 @@ public class FormHandler : IStepHandler
         }
         ctx.Step.ActionBy = a.By;
 
-        return Task.FromResult(StepResult.Done(new { values = clean, files = a.Files }));
+        return StepResult.Done(new { values = clean, files = a.Files, hidden = hiddenNames });
     }
 }
 

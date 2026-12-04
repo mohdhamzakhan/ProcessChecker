@@ -20,6 +20,19 @@ public static class Mapper
             steps.Count, steps.Count(s => s.Status is StepState.Completed or StepState.Skipped), name, due);
     }
 
+    private static FieldDefinition PublicField(FieldDefinition f) =>
+    f.Lookup is null ? f : new FieldDefinition
+    {
+        Name = f.Name,
+        Label = f.Label,
+        Type = f.Type,
+        Required = f.Required,
+        Width = f.Width,
+        Help = f.Help,
+        Placeholder = f.Placeholder,
+        ShowIf = f.ShowIf
+    };
+
     public static InstanceDetail ToDetail(ProcessInstance i)
     {
         var def = JsonSerializer.Deserialize<ProcessDefinitionDto>(i.DefinitionJson, J)!;
@@ -34,7 +47,7 @@ public static class Mapper
                 s.Id, s.StepKey, s.StepName, s.StepType, s.OrderNo, s.Status,
                 s.ActionBy, s.StartedAt, s.CompletedAt, s.Error,
                 ParseElement(s.OutputJson),
-                isForm ? sd?.Fields : null,
+                isForm ? sd?.Fields.Select(PublicField).ToList() : null,
                 isForm ? sd?.AllowUpload : null,
                 s.Approvals.Count == 0
                     ? null
