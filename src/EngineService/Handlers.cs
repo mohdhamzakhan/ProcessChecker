@@ -214,7 +214,7 @@ public class FormHandler : IStepHandler
         return null;
     }
 
-    public Task<StepResult> ActAsync(StepContext ctx, StepAction a, CancellationToken ct)
+    public async Task<StepResult> ActAsync(StepContext ctx, StepAction a, CancellationToken ct)
     {
         if (a.Name != "submit")
             throw new EngineException(400, "Use 'submit' for a Form step.");

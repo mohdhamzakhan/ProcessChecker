@@ -79,6 +79,8 @@ code {
     position: sticky;
     top: 0;
     height: 100vh;
+    overflow-y: auto; /* Adds a vertical scrollbar when content exceeds 100vh */
+    overflow-x: hidden; /* Prevents horizontal spilling */
 }
 
 .brand {
@@ -118,7 +120,27 @@ code {
     color: #cbd5e1;
     font-weight: 500;
     text-decoration: none;
+    white-space: nowrap; /* Forces text to stay on one line */
+    overflow: hidden; /* Hides excess text */
+    text-overflow: ellipsis; /* Adds the ... */
 }
+
+.sidebar::-webkit-scrollbar {
+    width: 6px;
+}
+
+.sidebar::-webkit-scrollbar-track {
+    background: transparent;
+}
+
+.sidebar::-webkit-scrollbar-thumb {
+    background: #334155;
+    border-radius: 10px;
+}
+
+    .sidebar::-webkit-scrollbar-thumb:hover {
+        background: #475569;
+    }
 
     .sidebar a.nav:hover {
         background: #1e293b;
@@ -133,6 +155,52 @@ code {
 .sidebar .grow {
     flex: 1;
 }
+
+/* 1. Constrain all inputs and selects inside the builder form */
+.form input:not([type="radio"]):not([type="checkbox"]),
+.form select,
+.form textarea {
+    width: 100%;
+    max-width: 100%;
+    box-sizing: border-box;
+}
+
+/* 2. Truncate long text inside dropdowns so they don't stretch the panel */
+.form select {
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    overflow: hidden;
+}
+
+/* 3. Ensure flex labels allow their children to shrink */
+.form label,
+.sect {
+    min-width: 0;
+    max-width: 100%;
+}
+
+input[type="radio"],
+input[type="checkbox"] {
+    width: 16px;
+    height: 16px;
+    padding: 0;
+    margin: 0;
+    flex: none; /* Prevents the circle/box from shrinking */
+    accent-color: var(--primary); /* Optional: matches your theme color */
+}
+
+label.inline {
+    display: flex;
+    flex-direction: row;
+    align-items: flex-start; /* Keeps the radio aligned to the top line of text */
+    gap: 8px;
+    font-weight: 500;
+    cursor: pointer;
+}
+
+    label.inline input {
+        margin-top: 2px; /* Fine-tunes the alignment with the text baseline */
+    }
 
 .userbox {
     border-top: 1px solid #1e293b;
@@ -154,6 +222,20 @@ code {
     font-size: 13px;
     flex: none;
 }
+
+/* Fix the squished PlaceholderInput layout */
+.phi {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    width: 100%;
+}
+
+    /* Optional: Prevent the helper dropdown from stretching to 100% width like a normal input */
+    .phi select {
+        width: max-content;
+        max-width: 100%;
+    }
 
 .userbox .who {
     min-width: 0;
