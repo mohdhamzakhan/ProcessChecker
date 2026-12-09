@@ -14,6 +14,10 @@ builder.Services.AddDbContext<NotifyDb>(o => o.UseOracle(builder.Configuration.G
 builder.Services.AddSingleton(builder.Configuration.GetSection("Smtp").Get<SmtpOptions>() ?? new SmtpOptions());
 builder.Services.AddSingleton(builder.Configuration.GetSection("Email").Get<EmailBrand>() ?? new EmailBrand());
 builder.Services.AddScoped<EmailService>();
+builder.Services.AddSingleton(builder.Configuration.GetSection("Outbox").Get<OutboxOptions>() ?? new OutboxOptions());
+builder.Services.AddSingleton<Outbox>();
+builder.Services.AddSingleton<OutboxSignal>();
+builder.Services.AddHostedService<OutboxWorker>();
 
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen();
@@ -41,21 +45,89 @@ app.Use(async (ctx, next) =>
 using (var scope = app.Services.CreateScope())
 {
     var db = scope.ServiceProvider.GetRequiredService<NotifyDb>();
-    await DbMigrator.RunAsync(db, "PC_NOTIFICATIONS", async conn =>
+    await db.Database.OpenConnectionAsync();
+    try
     {
-        if (!await DbObjects.ColumnExistsAsync(conn, "PC_NOTIFICATIONS", "ATTACHMENTS"))
-            await db.Database.ExecuteSqlRawAsync($"ALTER TABLE {DbObjects.Schema}.PC_NOTIFICATIONS ADD (ATTACHMENTS NVARCHAR2(1000))");
-    }, app.Logger);
+        var conn = db.Database.GetDbConnection();
+        var s = DbObjects.Schema;
+        async Task Col(string col, string ddl)
+        {
+            if (!await DbObjects.ColumnExistsAsync(conn, "PC_NOTIFICATIONS", col))
+                await db.Database.ExecuteSqlRawAsync($"ALTER TABLE {s}.PC_NOTIFICATIONS ADD ({col} {ddl})");
+        }
 
-    var o = scope.ServiceProvider.GetRequiredService<SmtpOptions>();
-
-    if (!MimeKit.MailboxAddress.TryParse(o.FromEmail, out _))
-        throw new InvalidOperationException($"Smtp:FromEmail '{o.FromEmail}' is not a valid email address.");
-    app.Logger.LogInformation("Email mode: {Mode} (host {Host}:{Port})",
-        o.DryRun ? "DRY RUN, nothing is sent" : "LIVE", o.Host, o.Port);
+        if (!await DbObjects.TableExistsAsync(conn, "PC_NOTIFICATIONS"))
+            db.Database.GetService<IRelationalDatabaseCreator>().CreateTables();
+        else
+        {
+            await Col("ATTACHMENTS", "NVARCHAR2(1000)");
+            await Col("NEXT_ATTEMPT_AT", "TIMESTAMP(7)");
+            await Col("RETRY_INDEX", "NUMBER(10) DEFAULT 0 NOT NULL");
+        }
+    }
+    finally { await db.Database.CloseConnectionAsync(); }
 }
 
 app.MapGet("/api/health", () => Results.Ok(new { status = "ok" }));
+
+// send an email again now (a failed one, or a waiting one that should not wait any longer)
+app.MapPost("/api/notifications/{id:guid}/resend", async (
+    Guid id, NotifyDb db, Outbox outbox, OutboxSignal signal, CancellationToken ct) =>
+{
+    var n = await db.Notifications.FirstOrDefaultAsync(x => x.Id == id, ct);
+    if (n is null) return Results.NotFound();
+    if (n.Status is not (NotifyStatus.Failed or NotifyStatus.Queued))
+        return Results.Conflict(new { error = "Only failed or waiting emails can be sent again." });
+    if (n.AttachmentNames != null && !outbox.Exists(n.Id))
+        return Results.Conflict(new { error = "The attachments of this email are no longer stored (it failed before automatic retries existed). Retry the step in the request instead." });
+
+    n.Status = NotifyStatus.Queued;
+    n.NextAttemptAt = DateTime.Now;
+    n.RetryIndex = 0;                         // the automatic retries start again
+    await db.SaveChangesAsync(ct);
+    signal.Wake();
+    return Results.Ok(new { id = n.Id, status = n.Status });
+});
+
+// stop an email that is still being retried
+app.MapPost("/api/notifications/{id:guid}/cancel", async (Guid id, NotifyDb db, CancellationToken ct) =>
+{
+    var n = await db.Notifications.FirstOrDefaultAsync(x => x.Id == id, ct);
+    if (n is null) return Results.NotFound();
+    if (n.Status != NotifyStatus.Queued) return Results.Conflict(new { error = "Only a waiting email can be stopped." });
+
+    n.Status = NotifyStatus.Failed;
+    n.NextAttemptAt = null;
+    n.Error = string.IsNullOrWhiteSpace(n.Error) ? "Stopped by an administrator." : "Stopped by an administrator. Last error: " + n.Error;
+    await db.SaveChangesAsync(ct);
+    return Results.Ok(new { id = n.Id, status = n.Status });
+});
+
+app.MapGet("/api/notifications/stats", async (NotifyDb db, IConfiguration cfg, OutboxOptions ob, CancellationToken ct) =>
+{
+    var by = await db.Notifications.AsNoTracking().GroupBy(x => x.Status)
+        .Select(g => new { status = g.Key, count = g.Count() }).ToListAsync(ct);
+    var oldest = await db.Notifications.AsNoTracking().OrderBy(x => x.CreatedAt)
+        .Select(x => (DateTime?)x.CreatedAt).FirstOrDefaultAsync(ct);
+    return Results.Ok(new
+    {
+        total = by.Sum(x => x.count),
+        byStatus = by.ToDictionary(x => x.status, x => x.count),
+        oldest,
+        retentionDays = cfg.GetValue("Retention:Days", 90),
+        failedRetentionDays = cfg.GetValue("Retention:FailedDays", 180),
+        retries = ob.RetryMinutes.Length
+    });
+});
+
+app.MapPost("/api/notifications/cleanup", async (
+    NotifyDb db, IConfiguration cfg, Outbox outbox, int? days, int? failedDays, CancellationToken ct) =>
+{
+    var d = days ?? cfg.GetValue("Retention:Days", 90);
+    var f = failedDays ?? cfg.GetValue("Retention:FailedDays", 180);
+    if (d < 1 && f < 1) return Results.BadRequest(new { error = "Give a number of days of at least 1." });
+    return Results.Ok(new { removed = await LogRetention.RunAsync(db, d, f, ct, outbox) });
+});
 
 // ---- The engine calls this ----
 app.MapPost("/api/notifications/email", async (EmailRequest req, EmailService svc, CancellationToken ct) =>
@@ -94,7 +166,9 @@ app.MapGet("/api/notifications", async (
             x.Attempts,
             x.CreatedAt,
             x.AttachmentNames,
-            x.SentAt
+            x.SentAt,
+            x.NextAttemptAt,
+            x.RetryIndex
         })
         .ToListAsync(ct);
 
@@ -108,19 +182,6 @@ app.MapGet("/api/notifications/{id:guid}", async (Guid id, NotifyDb db, Cancella
 });
 
 // Try a failed email again
-app.MapPost("/api/notifications/{id:guid}/resend", async (Guid id, NotifyDb db, EmailService svc, CancellationToken ct) =>
-{
-    var n = await db.Notifications.FirstOrDefaultAsync(x => x.Id == id, ct);
-    if (n is null) return Results.NotFound();
-    if (n.Status != NotifyStatus.Failed) return Results.Conflict(new { error = "Only failed emails can be resent." });
-    if (n.AttachmentNames != null)
-        return Results.Conflict(new { error = "This email had attachments, which are not stored. Retry the step in the request instead." });
-
-    await svc.DeliverAsync(n, null, ct);
-    return n.Status == NotifyStatus.Failed
-        ? Results.Json(new { id = n.Id, status = n.Status, error = n.Error }, statusCode: 502)
-        : Results.Ok(new { id = n.Id, status = n.Status });
-});
 // Check your SMTP settings
 app.MapPost("/api/notifications/test", async (TestRequest req, EmailService svc, EmailBrand brand, CancellationToken ct) =>
 {
@@ -143,28 +204,5 @@ app.MapGet("/api/notifications/templates", (EmailBrand brand) =>
         subject = s.Subject,
         html = EmailTemplates.Render(brand, s.Subject, s.T)
     }));
-app.MapGet("/api/notifications/stats", async (NotifyDb db, IConfiguration cfg, CancellationToken ct) =>
-{
-    var by = await db.Notifications.AsNoTracking().GroupBy(x => x.Status)
-        .Select(g => new { status = g.Key, count = g.Count() }).ToListAsync(ct);
-    var oldest = await db.Notifications.AsNoTracking().OrderBy(x => x.CreatedAt)
-        .Select(x => (DateTime?)x.CreatedAt).FirstOrDefaultAsync(ct);
-    return Results.Ok(new
-    {
-        total = by.Sum(x => x.count),
-        byStatus = by.ToDictionary(x => x.status, x => x.count),
-        oldest,
-        retentionDays = cfg.GetValue("Retention:Days", 90),
-        failedRetentionDays = cfg.GetValue("Retention:FailedDays", 180)
-    });
-});
-
-app.MapPost("/api/notifications/cleanup", async (NotifyDb db, IConfiguration cfg, int? days, int? failedDays, CancellationToken ct) =>
-{
-    var d = days ?? cfg.GetValue("Retention:Days", 90);
-    var f = failedDays ?? cfg.GetValue("Retention:FailedDays", 180);
-    if (d < 1 && f < 1) return Results.BadRequest(new { error = "Give a number of days of at least 1." });
-    return Results.Ok(new { removed = await LogRetention.RunAsync(db, d, f, ct) });
-});
 
 app.Run();

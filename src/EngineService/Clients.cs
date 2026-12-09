@@ -120,7 +120,7 @@ public class NotificationClient
         var attachments = files?.Select(f => new { fileName = f.FileName, contentType = f.ContentType, base64 = Convert.ToBase64String(f.Bytes) }).ToArray();
         foreach (var chunk in all.Chunk(40))
         {
-            var payload = new Dictionary<string, object?>(content) { ["to"] = chunk, ["attachments"] = attachments };
+            var payload = new Dictionary<string, object?>(content) { ["to"] = chunk, ["attachments"] = attachments, ["queue"] = true };
             try
             {
                 var res = await _http.PostAsJsonAsync("api/notifications/email", payload, J, ct);

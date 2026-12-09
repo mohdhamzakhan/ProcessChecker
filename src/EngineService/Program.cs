@@ -328,6 +328,18 @@ app.MapDelete("/api/away", async (HttpContext http, EngineDb db, CancellationTok
     return Results.NoContent();
 });
 
+app.MapGet("/api/processes/{key}/usage", async (HttpContext http, string key, EngineDb db, CancellationToken ct) =>
+{
+    if (!http.IsAdmin()) return Results.Json(new { error = "Only an admin can do this." }, statusCode: 403);
+
+    var rows = await db.Instances.AsNoTracking().Where(i => i.ProcessKey == key)
+        .GroupBy(i => i.Status).Select(g => new { status = g.Key, count = g.Count() }).ToListAsync(ct);
+
+    // a failed request can still be retried, so it counts as open
+    var open = rows.Where(r => r.status == InstanceStatus.Running || r.status == InstanceStatus.Failed).Sum(r => r.count);
+    return Results.Ok(new { total = rows.Sum(r => r.count), open, byStatus = rows.ToDictionary(r => r.status, r => r.count) });
+});
+
 static DateTime AsUtc(DateTime d) =>
     d.Kind == DateTimeKind.Local ? d.ToUniversalTime() : DateTime.SpecifyKind(d, DateTimeKind.Utc);
 

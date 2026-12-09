@@ -1,5 +1,6 @@
 ﻿using MailKit.Net.Smtp;
 using MailKit.Security;
+using Microsoft.EntityFrameworkCore;
 using MimeKit;
 
 namespace NotificationService;
@@ -10,14 +11,22 @@ public class EmailService
 {
     private readonly NotifyDb _db;
     private readonly SmtpOptions _o;
+    private readonly OutboxOptions _ob;
     private readonly EmailBrand _brand;
+    private readonly Outbox _outbox;
+    private readonly OutboxSignal _signal;
     private readonly ILogger<EmailService> _log;
 
-    public EmailService(NotifyDb db, SmtpOptions options, EmailBrand brand, ILogger<EmailService> log)
+    public EmailService(NotifyDb db, SmtpOptions options, OutboxOptions outboxOptions, EmailBrand brand,
+        Outbox outbox, OutboxSignal signal, ILogger<EmailService> log)
     {
-        _db = db; _o = options; _brand = brand; _log = log;
+        _db = db; _o = options; _ob = outboxOptions; _brand = brand; _outbox = outbox; _signal = signal; _log = log;
     }
 
+    private static string Cut(string s) => s.Length > 1000 ? s[..1000] : s;
+
+    /// Queue = true: the email is stored and sent by the background worker (with automatic retries).
+    /// Otherwise it is sent right now, and the answer says whether it worked (used by the test email).
     public async Task<NotificationLog> SendAsync(EmailRequest r, CancellationToken ct)
     {
         var errors = new List<string>();
@@ -61,13 +70,29 @@ public class EmailService
             IsHtml = isHtml,
             AttachmentNames = files.Count == 0 ? null : names.Length > 1000 ? names[..1000] : names
         };
+
+        if (r.Queue == true)
+        {
+            log.Status = NotifyStatus.Queued;
+            log.NextAttemptAt = DateTime.Now;
+            if (files.Count > 0) await _outbox.SaveAsync(log.Id, files, ct);      // the files go to disk first
+            try
+            {
+                _db.Notifications.Add(log);
+                await _db.SaveChangesAsync(ct);
+            }
+            catch { _outbox.Delete(log.Id); throw; }
+            _signal.Wake();
+            return log;
+        }
+
         _db.Notifications.Add(log);
         await _db.SaveChangesAsync(ct);
-
         await DeliverAsync(log, files, ct);
         return log;
     }
 
+    /// The immediate delivery (test email).
     public async Task DeliverAsync(NotificationLog log, IReadOnlyList<MailPart>? files, CancellationToken ct)
     {
         log.Attempts++;
@@ -90,9 +115,75 @@ public class EmailService
         {
             _log.LogWarning("Email {Id} failed: {Msg}", log.Id, ex.Message);
             log.Status = NotifyStatus.Failed;
-            log.Error = ex.Message.Length > 1000 ? ex.Message[..1000] : ex.Message;
+            log.Error = Cut(ex.Message);
         }
         await _db.SaveChangesAsync(ct);
+    }
+
+    /// Called by the worker: sends every queued email whose time has come. Returns how many it handled.
+    public async Task<int> RunQueueAsync(CancellationToken ct)
+    {
+        var now = DateTime.Now;
+        var due = await _db.Notifications
+            .Where(x => x.Status == NotifyStatus.Queued && x.NextAttemptAt != null && x.NextAttemptAt <= now)
+            .OrderBy(x => x.NextAttemptAt)
+            .Take(Math.Max(1, _ob.BatchSize))
+            .ToListAsync(ct);
+
+        foreach (var log in due)
+        {
+            ct.ThrowIfCancellationRequested();
+            // reserve it, so a crash during the send does not lose the email: it comes back after the lease
+            log.NextAttemptAt = DateTime.Now.AddMinutes(Math.Max(1, _ob.LeaseMinutes));
+            await _db.SaveChangesAsync(ct);
+            await AttemptAsync(log, ct);
+        }
+        return due.Count;
+    }
+
+    private async Task AttemptAsync(NotificationLog log, CancellationToken ct)
+    {
+        var finished = false;
+        log.Attempts++;
+        try
+        {
+            if (_o.DryRun)
+            {
+                _log.LogInformation("DRY RUN email to {To}: {Subject}", log.ToList, log.Subject);
+                log.Status = NotifyStatus.DryRun;
+            }
+            else
+            {
+                var files = log.AttachmentNames != null ? await _outbox.LoadAsync(log.Id, ct) : new List<MailPart>();
+                await TransmitAsync(log, files, ct);
+                log.Status = NotifyStatus.Sent;
+            }
+            log.Error = null;
+            log.SentAt = DateTime.Now;
+            log.NextAttemptAt = null;
+            finished = true;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            log.Error = Cut(ex.Message);
+            var delays = _ob.RetryMinutes ?? Array.Empty<int>();
+            if (log.RetryIndex < delays.Length)
+            {
+                var minutes = Math.Max(1, delays[log.RetryIndex]);
+                log.NextAttemptAt = DateTime.Now.AddMinutes(minutes);
+                log.RetryIndex++;
+                _log.LogWarning("Email {Id} failed (attempt {N}), next try in {Min} min: {Msg}", log.Id, log.Attempts, minutes, ex.Message);
+            }
+            else
+            {
+                log.Status = NotifyStatus.Failed;
+                log.NextAttemptAt = null;
+                _log.LogWarning("Email {Id} failed for good after {N} attempts: {Msg}", log.Id, log.Attempts, ex.Message);
+            }
+        }
+
+        await _db.SaveChangesAsync(ct);
+        if (finished) _outbox.Delete(log.Id);       // only after "Sent" is saved
     }
 
     private async Task TransmitAsync(NotificationLog log, IReadOnlyList<MailPart>? files, CancellationToken ct)
@@ -115,17 +206,6 @@ public class EmailService
             builder.Attachments.Add(f.Name, f.Bytes,
                 ContentType.TryParse(f.Type, out var parsed) ? parsed : new ContentType("application", "octet-stream"));
         msg.Body = builder.ToMessageBody();
-
-        if (!string.IsNullOrWhiteSpace(_brand.SaveCopyDir))
-        {
-            try
-            {
-                Directory.CreateDirectory(_brand.SaveCopyDir);
-                using var fs = File.Create(Path.Combine(_brand.SaveCopyDir, $"{DateTime.UtcNow:yyyyMMdd-HHmmss}-{log.Id:N}.eml"));
-                msg.WriteTo(fs);
-            }
-            catch (Exception ex) { _log.LogWarning("Could not save a copy of the email: {Msg}", ex.Message); }
-        }
 
         SecureSocketOptions security;
         if (!string.IsNullOrWhiteSpace(_o.Security) && Enum.TryParse<SecureSocketOptions>(_o.Security, true, out var forced))

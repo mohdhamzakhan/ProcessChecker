@@ -24,6 +24,8 @@ public class NotifyDb : DbContext
             e.HasIndex(x => x.Status);
             e.HasIndex(x => x.CreatedAt);
             e.Property(x => x.AttachmentNames).HasColumnName("ATTACHMENTS").HasMaxLength(1000);
+            e.Property(x => x.NextAttemptAt).HasColumnName("NEXT_ATTEMPT_AT");
+            e.Property(x => x.RetryIndex).HasColumnName("RETRY_INDEX");
         });
     }
 }

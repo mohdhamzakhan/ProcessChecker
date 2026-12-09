@@ -5,6 +5,7 @@ public static class NotifyStatus
     public const string Sent = "Sent";
     public const string Failed = "Failed";
     public const string DryRun = "DryRun";
+    public const string Queued = "Queued";
 }
 
 public class NotificationLog
@@ -20,6 +21,8 @@ public class NotificationLog
     public DateTime CreatedAt { get; set; } = DateTime.Now;
     public DateTime? SentAt { get; set; }
     public string? AttachmentNames { get; set; }
+    public DateTime? NextAttemptAt { get; set; }     // when the next delivery try is due (Queued only)
+    public int RetryIndex { get; set; }              // how many automatic retries have been scheduled
 }
 
 public class SmtpOptions
@@ -41,7 +44,7 @@ public class SmtpOptions
 
 public record AttachmentDto(string? FileName, string? ContentType, string? Base64);
 public record EmailRequest(string[]? To, string? Subject, string? Body, bool? IsHtml,
-    List<AttachmentDto>? Attachments = null, EmailTemplateDto? Template = null);
+    List<AttachmentDto>? Attachments = null, EmailTemplateDto? Template = null, bool? Queue = null);
 
 public record TestRequest(string To, string? Kind = null);
 

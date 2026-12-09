@@ -20,6 +20,7 @@ public class DefinitionDb : DbContext
             e.Property(x => x.Key).HasColumnName("DEF_KEY").HasMaxLength(100);
             e.Property(x => x.Name).HasMaxLength(200);
             e.Property(x => x.JsonBody).HasColumnType("CLOB");
+            e.Property(x => x.IsArchived).HasColumnName("IS_ARCHIVED");
         });
     }
 }

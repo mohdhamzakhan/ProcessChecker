@@ -1,11 +1,19 @@
 ﻿import { useEffect, useState } from "react";
+import { Link } from "react-router-dom";
 import { api } from "../api";
+import { useDialogs } from "../Dialogs";
 import Icon from "../designer/Icon";
 import { ErrorBox, ago, fmt } from "../ui";
-import { useDialogs } from "../Dialogs";
-import { Link } from "react-router-dom";
 
-const BADGE = { Sent: "Completed", Failed: "Failed", DryRun: "Cancelled" };
+const BADGE = { Sent: "Completed", Failed: "Failed", DryRun: "Cancelled", Queued: "Running" };
+const asDate = (d) => new Date(/[zZ]$|[+-]\d\d:?\d\d$/.test(String(d)) ? d : d + "Z");
+const inMin = (d) => {
+    if (!d) return "soon";
+    const m = Math.ceil((asDate(d).getTime() - Date.now()) / 60000);
+    return m <= 1 ? "in a moment" : m < 60 ? `in ${m} min` : `in ${Math.round(m / 60)} h`;
+};
+const labelOf = (n) =>
+    n.status === "DryRun" ? "Test mode" : n.status === "Queued" ? (n.attempts > 0 ? "Retrying" : "Queued") : n.status;
 
 export default function EmailLog() {
     const { confirm } = useDialogs();
@@ -27,6 +35,11 @@ export default function EmailLog() {
     }, [q]);
 
     useEffect(() => {
+        const t = setInterval(() => setTick((n) => n + 1), 15000);       // waiting emails change by themselves
+        return () => clearInterval(t);
+    }, []);
+
+    useEffect(() => {
         const qs = new URLSearchParams({ page });
         if (status) qs.set("status", status);
         if (term) qs.set("q", term);
@@ -37,16 +50,16 @@ export default function EmailLog() {
 
     const open = (id) => api.get(`/api/notifications/${id}`).then(setView).catch(setError);
 
-    const resend = async (id) => {
+    const act = async (id, what, okText) => {
         setMsg("");
-        try { await api.post(`/api/notifications/${id}/resend`); setMsg("Sent."); setError(null); }
+        try { await api.post(`/api/notifications/${id}/${what}`); setMsg(okText); setError(null); }
         catch (e) { setError(e); }
         setTick((n) => n + 1);
     };
 
     const cleanup = async () => {
         const d = Number(days) || stats?.retentionDays || 90;
-        if (!(await confirm(`Delete every email older than ${d} days from the log? This cannot be undone.`,
+        if (!(await confirm(`Delete every sent or failed email older than ${d} days from the log? Emails that are still waiting are kept. This cannot be undone.`,
             { title: "Delete old emails", okLabel: "Delete", danger: true }))) return;
         try {
             const r = await api.post(`/api/notifications/cleanup?days=${d}&failedDays=${d}`);
@@ -60,7 +73,7 @@ export default function EmailLog() {
     return (
         <>
             <div className="page-head">
-                <div><h2>Email log</h2><p>Every email the system sent, or tried to send.</p></div>
+                <div><h2>Email log</h2><p>Every email the system sent, or is still trying to send.</p></div>
                 <Link to="/emails/templates"><button className="secondary">Preview templates</button></Link>
             </div>
             <ErrorBox error={error} />
@@ -72,18 +85,21 @@ export default function EmailLog() {
                         <div><b>{stats.total}</b><small>In the log</small></div></div>
                     <div className="kpi" style={{ "--c": "#16a34a" }}><span className="ki"><Icon name="check" size={22} /></span>
                         <div><b>{by.Sent || 0}</b><small>Sent</small></div></div>
+                    <div className="kpi" style={{ "--c": "#d97706" }}><span className="ki"><Icon name="clock" size={22} /></span>
+                        <div><b>{by.Queued || 0}</b><small>Waiting or retrying</small></div></div>
                     <div className="kpi" style={{ "--c": "#dc2626" }}><span className="ki"><Icon name="alert" size={22} /></span>
-                        <div><b>{by.Failed || 0}</b><small>Failed</small></div></div>
+                        <div><b>{by.Failed || 0}</b><small>Failed for good</small></div></div>
                     <div className="kpi" style={{ "--c": "#64748b" }}><span className="ki"><Icon name="code" size={22} /></span>
                         <div><b>{by.DryRun || 0}</b><small>Test mode (not sent)</small></div></div>
                 </div>
             )}
 
             <div className="panel" style={{ marginTop: 0 }}>
-                <b>Clean-up</b>
+                <b>How sending works</b>
                 <p className="muted small" style={{ margin: "4px 0 10px" }}>
-                    Old emails are deleted automatically every day: sent ones after {stats?.retentionDays ?? 90} days,
-                    failed ones after {stats?.failedRetentionDays ?? 180} days.
+                    Emails are queued and sent in the background. If the mail server refuses one, it is tried again after 2 minutes, 10 minutes, 1 hour and 6 hours
+                    ({stats?.retries ?? 4} retries). After that it shows <b>Failed</b> here, and you can press <b>Resend</b>.
+                    Sent emails are deleted after {stats?.retentionDays ?? 90} days, failed ones after {stats?.failedRetentionDays ?? 180} days.
                     {stats?.oldest && <> The oldest email in the log is from {fmt(stats.oldest)}.</>}
                 </p>
                 <div className="actions">
@@ -97,8 +113,11 @@ export default function EmailLog() {
                 <div className="search"><Icon name="search" size={16} />
                     <input placeholder="Search recipient or subject" value={q} onChange={(e) => setQ(e.target.value)} /></div>
                 <select value={status} onChange={(e) => { setStatus(e.target.value); setPage(1); }}>
-                    <option value="">All results</option><option value="Sent">Sent</option>
-                    <option value="Failed">Failed</option><option value="DryRun">Test mode</option>
+                    <option value="">All results</option>
+                    <option value="Queued">Waiting or retrying</option>
+                    <option value="Failed">Failed</option>
+                    <option value="Sent">Sent</option>
+                    <option value="DryRun">Test mode</option>
                 </select>
             </div>
 
@@ -115,14 +134,27 @@ export default function EmailLog() {
                                     <td style={{ maxWidth: 220, overflowWrap: "anywhere" }}>{n.toList.split(";").join(", ")}</td>
                                     <td>{n.subject}{n.attachmentNames && <div className="muted small">📎 {n.attachmentNames}</div>}</td>
                                     <td>
-                                        <span className={`badge ${BADGE[n.status] || ""}`}>{n.status === "DryRun" ? "Test mode" : n.status}</span>
-                                        {n.error && <div className="ok-err">{n.error}</div>}
-                                        {n.attempts > 1 && <div className="muted small">{n.attempts} attempts</div>}
+                                        <span className={`badge ${BADGE[n.status] || ""}`}>{labelOf(n)}</span>
+                                        {n.status === "Queued" && (
+                                            <div className="muted small">
+                                                {n.attempts > 0 ? `Tried ${n.attempts}×, next try ${inMin(n.nextAttemptAt)}` : "Waiting to be sent"}
+                                            </div>
+                                        )}
+                                        {n.status === "Failed" && n.attempts > 0 && <div className="muted small">Gave up after {n.attempts} attempt{n.attempts === 1 ? "" : "s"}</div>}
+                                        {n.error && n.status !== "Sent" && <div className="ok-err">{n.error}</div>}
                                     </td>
                                     <td>
                                         <div className="actions">
                                             <button className="secondary" onClick={() => open(n.id)}>View</button>
-                                            {n.status === "Failed" && <button onClick={() => resend(n.id)}>Resend</button>}
+                                            {n.status === "Queued" && n.attempts > 0 && (
+                                                <>
+                                                    <button onClick={() => act(n.id, "resend", "It will be sent again in a moment.")}>Send now</button>
+                                                    <button className="secondary" onClick={() => act(n.id, "cancel", "Stopped.")}>Stop</button>
+                                                </>
+                                            )}
+                                            {n.status === "Failed" && (
+                                                <button onClick={() => act(n.id, "resend", "Queued: it will be sent again in a moment.")}>Resend</button>
+                                            )}
                                         </div>
                                     </td>
                                 </tr>

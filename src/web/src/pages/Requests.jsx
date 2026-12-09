@@ -98,7 +98,7 @@ export default function Requests() {
     const [error, setError] = useState(null);
 
     useEffect(() => {
-        api.get("/api/definitions")
+        api.get("/api/definitions?includeArchived=true")
             .then((l) => setDefs(Object.fromEntries(l.map((d) => [d.key, d]))))
             .catch(() => { });
         api.get("/api/dashboard").then((d) => setCounts({ ...d.byStatus, _all: d.total })).catch(() => { });

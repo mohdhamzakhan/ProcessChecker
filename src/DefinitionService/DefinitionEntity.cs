@@ -9,4 +9,5 @@ public class DefinitionEntity
     public bool IsActive { get; set; } = true;
     public string JsonBody { get; set; } = "";     // serialized ProcessDefinitionDto
     public DateTime CreatedAt { get; set; } = DateTime.Now;
+    public bool IsArchived { get; set; }
 }
