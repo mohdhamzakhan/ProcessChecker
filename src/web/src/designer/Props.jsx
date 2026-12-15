@@ -2,9 +2,9 @@
 import { api } from "../api";
 import { DropZone, FIELD_MIME, endDrag, startDrag } from "./dnd";
 import {
-    FIELD_ORDER, FIELD_TYPES, STEP_TYPES, availableFields, isEmail, isPlaceholder, CHOICE_TYPES,
-    newField, slugKey, slugName, unique, placeholderNames, uid, OPS, condSummary, invertConditions, emptyNotify, lanesCount, removeLane,
-    allNames, cascadeDefaults, countByLevel, levelChoices, parseTree
+    FIELD_ORDER, FIELD_TYPES, OPS, STEP_TYPES, CHOICE_TYPES, allNames, availableFields, cascadeDefaults,
+    condSummary, countByLevel, invertConditions, insertStep, isEmail, isPlaceholder, laneSize, levelChoices,
+    newField, newStep, parseTree, placeholderNames, slugKey, slugName, uid, unique,
 } from "./model";
 import Icon from "./Icon";
 import UserPicker from "../UserPicker";
