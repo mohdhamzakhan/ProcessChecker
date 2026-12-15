@@ -35,6 +35,26 @@ public static class InternalAuth
         return i >= 0 ? v[(i + 1)..] : v;
     }
 
+    /// May the caller start a process? An empty list means everyone. Admins always may.
+    public static bool CanStart(this HttpContext c, IEnumerable<string>? allowed)
+    {
+        static string Norm(string? s)
+        {
+            var v = (s ?? "").Trim().ToLowerInvariant();
+            var i = v.IndexOf('\\');
+            return i >= 0 ? v[(i + 1)..] : v;          // CORP\jsmith -> jsmith
+        }
+
+        var list = (allowed ?? Array.Empty<string>()).Select(Norm).Where(x => x.Length > 0).ToList();
+        if (list.Count == 0 || c.IsAdmin()) return true;
+
+        var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (c.Caller() is { } email) ids.Add(email);
+        if (c.CallerName() is { } name) ids.Add(name);
+        foreach (var g in c.CallerGroups()) ids.Add("group:" + g);
+        return list.Any(ids.Contains);
+    }
+
     public static bool IsAdmin(this HttpContext c) => c.CallerRole() == "Admin";
 
     /// Rejects /api calls that do not carry the shared key. Does nothing when Gateway:Key is not set.

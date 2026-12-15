@@ -619,14 +619,54 @@ app.MapGet("/api/instances/{id:guid}/steps/{stepKey}/lookup/{field}", async (
 
     var def = System.Text.Json.JsonSerializer.Deserialize<ProcessDefinitionDto>(
         inst.DefinitionJson, new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web));
-    var f = def?.Steps.FirstOrDefault(s => s.Key == stepKey)?.Fields
-        .FirstOrDefault(x => x.Type == "lookup" && string.Equals(x.Name, field, StringComparison.OrdinalIgnoreCase));
-    if (f?.Lookup is null) return Results.NotFound();
+    var fields = def?.Steps.FirstOrDefault(s => s.Key == stepKey)?.Fields;
+    var at = fields?.FindIndex(x => x.Type == "lookup" && string.Equals(x.Name, field, StringComparison.OrdinalIgnoreCase)) ?? -1;
+    if (fields is null || at < 0 || fields[at].Lookup is null) return Results.NotFound();
+    var f = fields[at];
+
+    var data = DataBag.FromJson(inst.DataJson);
+    foreach (var p in Lookups.ParamNames(f.Lookup!.Query))
+    {
+        var parentAt = fields.FindIndex(x => string.Equals(x.Name, p, StringComparison.OrdinalIgnoreCase));
+        if (parentAt >= 0 && parentAt < at && http.Request.Query.TryGetValue(p, out var v))
+        {
+            var text = v.ToString();
+            data.Set(p, text.Length > 200 ? text[..200] : text);
+        }
+    }
 
     try
     {
-        var r = await Lookups.LoadAsync(conn, f.Lookup, DataBag.FromJson(inst.DataJson), ct);
+        var r = await Lookups.LoadAsync(conn, f.Lookup, data, ct);
         return Results.Ok(new { options = r.Options, truncated = r.Truncated });
+    }
+    catch (Exception ex) when (ex is not OperationCanceledException)
+    {
+        return Results.BadRequest(new { error = ex.Message });
+    }
+});
+
+app.MapGet("/api/instances/{id:guid}/steps/{stepKey}/tree/{field}", async (
+    HttpContext http, Guid id, string stepKey, string field,
+    EngineDb db, ConnectorClient conn, CancellationToken ct) =>
+{
+    if (!await db.CanWorkAsync(http, id, ct))
+        return Results.Json(new { error = "You do not have access to this request." }, statusCode: 403);
+
+    var inst = await db.Instances.AsNoTracking().FirstOrDefaultAsync(i => i.Id == id, ct);
+    if (inst is null) return Results.NotFound();
+
+    var def = System.Text.Json.JsonSerializer.Deserialize<ProcessDefinitionDto>(
+        inst.DefinitionJson, new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web));
+    var f = def?.Steps.FirstOrDefault(s => s.Key == stepKey)?.Fields
+        .FirstOrDefault(x => x.Type == "cascade" && x.TreeSource != null
+                             && string.Equals(x.Name, field, StringComparison.OrdinalIgnoreCase));
+    if (f?.TreeSource is null) return Results.NotFound();
+
+    try
+    {
+        var r = await Lookups.LoadTreeAsync(conn, f.TreeSource, f.Levels.Count, DataBag.FromJson(inst.DataJson), ct);
+        return Results.Ok(new { tree = r.Tree, truncated = r.Truncated });
     }
     catch (Exception ex) when (ex is not OperationCanceledException)
     {

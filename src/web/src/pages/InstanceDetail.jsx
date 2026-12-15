@@ -199,7 +199,7 @@ function StepAction({ detail, step, user, ids, isAdmin, isStarter, canWork, onDo
                         {mineAssigned && <div style={{ margin: "8px 0" }}><HandOver detail={detail} step={step} onDone={onDone} /></div>}
                         <ErrorBox error={error} />
                         <DynamicForm fields={step.fields || []} allowUpload={step.allowUpload} busy={busy} context={detail.data}
-                            lookupBase={`${base}/lookup`}
+                            lookupBase={`${base}/lookup`} treeBase={`${base}/tree`}
                             onSubmit={(values, f) =>
                                 run(async () => api.post(`${base}/submit`, { values, files: await withFile(f) }))} />
                     </>
@@ -389,7 +389,7 @@ export default function InstanceDetail() {
 
             {actives.map((st) => (
                 <StepAction key={st.id + st.status} detail={detail} step={st} user={user} ids={ids}
-                    isAdmin={isAdmin} isStarter={isStarter} canWork={canWork} onDone={(d) => setDetail(d)} />
+                    isAdmin={isAdmin} isStarter={isStarter} canWork={canWork} onDone={(d) => setDetail(d)} treeBase={`${base}/tree`} />
             ))}
             {canCancel && <button className="secondary" onClick={cancel}>Cancel request</button>}
             {isAdmin && <AgeTool detail={detail} onDone={load} />}

@@ -47,7 +47,7 @@ public static class Mapper
                 s.Id, s.StepKey, s.StepName, s.StepType, s.OrderNo, s.Status,
                 s.ActionBy, s.StartedAt, s.CompletedAt, s.Error,
                 ParseElement(s.OutputJson),
-                isForm ? sd?.Fields.Select(PublicField).ToList() : null,
+                isForm && sd != null ? PublicFields(sd.Fields) : null,
                 isForm ? sd?.AllowUpload : null,
                 s.Approvals.Count == 0
                     ? null
@@ -60,7 +60,42 @@ public static class Mapper
         var data = DataBag.FromJson(i.DataJson).All.ToDictionary(k => k.Key, k => k.Value);
         return new InstanceDetail(ToSummary(i), data, steps, TaskMailer.Split(i.Observers), TaskMailer.Split(i.Requester));
     }
+    private static List<FieldDefinition> PublicFields(List<FieldDefinition> all) =>
+     all.Select((f, i) => PublicField(f, all.Take(i).Select(x => x.Name).ToList())).ToList();
 
+    private static FieldDefinition PublicField(FieldDefinition f, List<string> above)
+    {
+        // dependent dropdowns from a database: send the levels, not the data source or the query
+        if (f.Type == "cascade" && f.TreeSource != null)
+            return new FieldDefinition
+            {
+                Name = f.Name,
+                Label = f.Label,
+                Type = f.Type,
+                Required = f.Required,
+                Width = f.Width,
+                Help = f.Help,
+                Placeholder = f.Placeholder,
+                ShowIf = f.ShowIf,
+                Levels = f.Levels,
+                RemoteTree = true
+            };
+
+        if (f.Lookup is null) return f;
+        return new FieldDefinition
+        {
+            Name = f.Name,
+            Label = f.Label,
+            Type = f.Type,
+            Required = f.Required,
+            Width = f.Width,
+            Help = f.Help,
+            Placeholder = f.Placeholder,
+            ShowIf = f.ShowIf,
+            DependsOn = Lookups.ParamNames(f.Lookup.Query)
+                .Where(n => above.Contains(n, StringComparer.OrdinalIgnoreCase)).ToList()
+        };
+    }
     private static JsonElement? ParseElement(string? json) =>
         string.IsNullOrWhiteSpace(json) ? null : JsonSerializer.Deserialize<JsonElement>(json);
 }

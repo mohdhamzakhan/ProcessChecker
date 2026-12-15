@@ -248,6 +248,10 @@ public class FormHandler : IStepHandler
                 switch (f.Type)
                 {
                     case "calc": break;                 // saved as blank below
+                    case "cascade":
+                        foreach (var lv in f.Levels) Put(lv.Name, "");
+                        Put(f.Name, "");
+                        break;
                     case "checkbox": Put(f.Name, false); break;
                     case "daterange":
                         Put(f.Name + "_from", ""); Put(f.Name + "_to", ""); Put(f.Name + "_days", ""); Put(f.Name, "");
@@ -296,7 +300,52 @@ public class FormHandler : IStepHandler
                 Put(f.Name, string.Join(", ", picked));
                 continue;
             }
+            if (f.Type == "cascade")
+            {
+                // the choices: typed in the process, or read from the database right now
+                List<TreeNode> root;
+                if (f.TreeSource != null)
+                {
+                    try { root = (await Lookups.LoadTreeAsync(_conn, f.TreeSource, f.Levels.Count, scope, ct)).Tree; }
+                    catch (Exception ex) when (ex is not OperationCanceledException)
+                    {
+                        errors.Add($"{label}: the choices could not be checked. {ex.Message}");
+                        continue;
+                    }
+                }
+                else root = f.Tree;
 
+                var picked = new List<string>();
+                var nodes = root;
+                var stop = false;       // a level was left empty, or the path reached its end: deeper levels must stay empty
+                foreach (var lv in f.Levels)
+                {
+                    var given = Get(values, lv.Name);
+                    var lvLabel = string.IsNullOrWhiteSpace(lv.Label) ? lv.Name : lv.Label;
+
+                    if (given.Length == 0)
+                    {
+                        if (!stop && nodes.Count > 0 && f.Required) errors.Add($"{label}: choose {lvLabel}.");
+                        stop = true;
+                        Put(lv.Name, "");
+                        continue;
+                    }
+                    if (stop) { errors.Add($"{label}: {lvLabel} is not available for this choice."); Put(lv.Name, ""); continue; }
+
+                    var node = nodes.FirstOrDefault(n => n.Name.Equals(given, StringComparison.OrdinalIgnoreCase));
+                    if (node == null)
+                    {
+                        errors.Add($"{label}: '{given}' is not a choice for {lvLabel}.");
+                        stop = true; Put(lv.Name, ""); continue;
+                    }
+                    Put(lv.Name, node.Name);
+                    picked.Add(node.Name);
+                    nodes = node.Children;
+                    if (nodes.Count == 0) stop = true;      // the end of this branch
+                }
+                Put(f.Name, string.Join(" > ", picked));
+                continue;
+            }
             var text = Get(values, f.Name);
 
             if (f.Type == "checkbox")

@@ -21,8 +21,19 @@ public static class StepTypes
 public static class FieldTypes
 {
     public static readonly string[] All =
-    { "text", "textarea", "number", "calc", "date", "daterange", "time",
-          "select", "lookup", "radio", "checklist", "checkbox", "heading" };
+        { "text", "textarea", "number", "calc", "date", "daterange", "time",
+          "select", "lookup", "cascade", "radio", "checklist", "checkbox", "heading" };
+}
+public class LevelDefinition
+{
+    public string Name { get; set; } = "";     // saved as {{name}}, e.g. country
+    public string Label { get; set; } = "";    // shown above the dropdown, e.g. Country
+}
+
+public class TreeNode
+{
+    public string Name { get; set; } = "";
+    public List<TreeNode> Children { get; set; } = new();
 }
 
 public static class TriggerTypes
@@ -44,6 +55,7 @@ public class ProcessDefinitionDto
     public List<NotifyRule> Notifications { get; set; } = new();
     public List<string> Departments { get; set; } = new();
     public string? DepartmentField { get; set; }
+    public List<string> StartableBy { get; set; } = new();   // emails, user names or group:name. Empty = everyone may start it
 }
 
 public class TriggerDefinition
@@ -121,6 +133,20 @@ public class FieldDefinition
     public string? Suffix { get; set; }     // calc: e.g. per day
     public RunIfDefinition? ShowIf { get; set; }   // show this field (or section) only when these conditions hold
     public LookupDefinition? Lookup { get; set; }
+    public List<string>? DependsOn { get; set; }   // lookup: the earlier fields its choices depend on (filled in by the server, never saved)
+    public List<LevelDefinition> Levels { get; set; } = new();   // cascade: the dropdowns, in order
+    public List<TreeNode> Tree { get; set; } = new();            // cascade: the choices
+    public TreeSourceDefinition? TreeSource { get; set; }   // cascade: choices come from a database instead of being typed
+    public bool RemoteTree { get; set; }                    // output only: the browser must fetch the choices from the server
+
+}
+
+public class TreeSourceDefinition
+{
+    public string Connection { get; set; } = "";
+    public string? Schema { get; set; }
+    public string Query { get; set; } = "";                 // one row per combination
+    public List<string> Columns { get; set; } = new();      // the column that feeds each level, in order
 }
 
 public class LookupDefinition

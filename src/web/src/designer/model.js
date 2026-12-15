@@ -62,6 +62,7 @@ export const FIELD_TYPES = {
     daterange: { label: "Date range", icon: "calendar" },
     time: { label: "Time", icon: "clock" },
     select: { label: "Dropdown", icon: "dropdown" },
+    cascade: { label: "Dependent dropdowns", icon: "branch" },
     radio: { label: "Radio buttons", icon: "radio" },
     checklist: { label: "Checkbox list", icon: "listcheck" },
     department: { label: "Department", icon: "users" },
@@ -70,7 +71,7 @@ export const FIELD_TYPES = {
     lookup: { label: "List from database", icon: "database" },
 };
 export const FIELD_ORDER = ["text", "textarea", "number", "calc", "date", "daterange", "time",
-    "select", "lookup", "radio", "checklist", "department", "checkbox", "heading"];
+    "select","cascade", "lookup", "radio", "checklist", "department", "checkbox", "heading"];
 export const slugKey = (s) =>
     (s || "").toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60);
 
@@ -78,6 +79,104 @@ export const slugName = (s) =>
     (s || "").toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "")
         .replace(/^(\d)/, "f_$1").slice(0, 60);
 
+/* ---------- dependent dropdowns (the choices are typed in the designer) ---------- */
+export const allNames = (fields) =>
+    new Set((fields || []).flatMap((f) => [f.name, ...(f.levels || []).map((l) => l.name)])
+        .map((x) => String(x || "").toLowerCase()));
+
+export function cascadeDefaults(fields) {
+    const taken = allNames(fields);
+    const a = unique("level_1", taken, "_");
+    taken.add(a);
+    const b = unique("level_2", taken, "_");
+    return {
+        levels: [
+            { name: a, label: "Level 1", nameAuto: true, column: "" },
+            { name: b, label: "Level 2", nameAuto: true, column: "" },
+        ],
+        treeText: "Option A\n  Item A1\n  Item A2\nOption B\n  Item B1",
+        sourceKind: "typed",
+        src: { connection: "", schema: "", query: "" },
+    };
+}
+
+/** Turns the typed choices into a tree. Two styles: indented lines, or one path per line (A > B > C, or tab-separated). */
+export function parseTree(text, maxDepth) {
+    const root = [];
+    const errors = [];
+    let count = 0;
+    const stack = [{ indent: -1, kids: root, depth: -1 }];
+    const find = (kids, name) => kids.find((k) => k.name.toLowerCase() === name.toLowerCase());
+    const make = (kids, name, line) => {
+        if (name.length > 100) { errors.push(`Line ${line}: "${name.slice(0, 30)}…" is longer than 100 characters.`); return null; }
+        if (++count > 3000) {
+            if (count === 3001) errors.push("There are more than 3000 choices. Use a list from a database for a list this big.");
+            return null;
+        }
+        const node = { name, children: [] };
+        kids.push(node);
+        return node;
+    };
+
+    String(text || "").replace(/\r/g, "").split("\n").forEach((raw, i) => {
+        const line = i + 1;
+        if (!raw.trim()) return;
+
+        // a whole path on one line, or a row pasted from a spreadsheet
+        if (!/^\s/.test(raw) && (raw.includes("\t") || raw.includes(" > "))) {
+            const parts = raw.split(raw.includes("\t") ? "\t" : ">").map((x) => x.trim()).filter(Boolean);
+            if (parts.length > maxDepth) { errors.push(`Line ${line}: it has more levels than the ${maxDepth} you defined.`); return; }
+            let kids = root;
+            for (const p of parts) {
+                let n = find(kids, p);
+                if (!n) { n = make(kids, p, line); if (!n) return; }
+                kids = n.children;
+            }
+            stack.length = 1;
+            return;
+        }
+
+        const expanded = raw.replace(/\t/g, "    ");
+        const indent = expanded.length - expanded.trimStart().length;
+        const name = expanded.trim();
+        while (stack.length > 1 && stack[stack.length - 1].indent >= indent) stack.pop();
+        const parent = stack[stack.length - 1];
+        const depth = parent.depth + 1;
+        if (depth >= maxDepth) { errors.push(`Line ${line}: "${name}" is deeper than the ${maxDepth} levels.`); return; }
+        if (find(parent.kids, name)) { errors.push(`Line ${line}: "${name}" is listed twice under the same parent.`); return; }
+        const node = make(parent.kids, name, line);
+        if (!node) return;
+        stack.push({ indent, kids: node.children, depth });
+    });
+    return { tree: root, errors, count };
+}
+
+export function treeToText(tree) {
+    const walk = (nodes, d) => (nodes || []).map((n) => "  ".repeat(d) + n.name + "\n" + walk(n.children, d + 1)).join("");
+    return walk(tree, 0).trimEnd();
+}
+
+export function countByLevel(tree, n) {
+    const c = Array(n).fill(0);
+    const walk = (nodes, d) => (nodes || []).forEach((x) => { if (d < n) c[d]++; walk(x.children, d + 1); });
+    walk(tree, 0);
+    return c;
+}
+
+/** Each level as a field for the show/hide rules, with the names found on that level. */
+export function levelChoices(f) {
+    const levels = f.levels || [];
+    const { tree } = f.sourceKind === "db" ? { tree: [] } : parseTree(f.treeText, levels.length || 1);
+    const sets = levels.map(() => []);
+    const walk = (nodes, d) => (nodes || []).forEach((n) => {
+        if (d < sets.length && !sets[d].includes(n.name)) sets[d].push(n.name);
+        walk(n.children, d + 1);
+    });
+    walk(tree, 0);
+    return levels.map((l, i) => ({
+        name: l.name, label: `${f.label || f.name}: ${l.label || l.name}`, type: "select", group: "above", options: sets[i],
+    }));
+}
 export function unique(base, taken, sep = "-") {
     let name = base, n = 2;
     while (taken.has(name)) name = `${base}${sep}${n++}`;
@@ -94,6 +193,7 @@ export function newField(type, fields = []) {
         width: "full", help: "", placeholder: "",
         formula: "", decimals: 2, prefix: "", suffix: "",
         showIf: { match: "all", conditions: [] },
+        ...(type === "cascade" ? cascadeDefaults(fields) : { levels: [], treeText: "" }),
         lookup: { connection: "", schema: "", query: "", valueColumn: "", labelColumn: "", columns: "" },
     };
 }
@@ -128,6 +228,8 @@ export const blankState = () => ({
     trigger: { type: "Manual", connection: "", schema: "", query: "", keyColumn: "", everyMinutes: 5 },
     triggerColumns: [],
     steps: [],
+    startMode: "all",
+    startableBy: [],
     departments: [],
     deptField: "department",
     links: [],
@@ -200,6 +302,12 @@ function fromDefinitionBase(def) {
                     valueColumn: f.lookup?.valueColumn || "", labelColumn: f.lookup?.labelColumn || "",
                     columns: (f.lookup?.columns || []).join(", "),
                 },
+                levels: (f.levels || []).map((l, i) => ({
+                    name: l.name, label: l.label || l.name, nameAuto: false, column: f.treeSource?.columns?.[i] || "",
+                })),
+                treeText: treeToText(f.tree || []),
+                sourceKind: f.treeSource ? "db" : "typed",
+                src: { connection: f.treeSource?.connection || "", schema: f.treeSource?.schema || "", query: f.treeSource?.query || "" },
             })),
         })),
         links: (def.links || []).map((l) => ({ uid: uid(), label: l.label || "", url: l.url || "" })),
@@ -267,6 +375,20 @@ function toDefinitionBase(s) {
                                     columns: (f.lookup?.columns || "").split(/[,;\s]+/).map((c) => c.trim()).filter(Boolean),
                                 }
                                 : undefined,
+                            levels: f.type === "cascade"
+                                ? (f.levels || []).map((l) => ({ name: l.name.trim(), label: (l.label || "").trim() || l.name }))
+                                : undefined,
+                            tree: f.type === "cascade" && f.sourceKind !== "db"
+                                ? parseTree(f.treeText, (f.levels || []).length || 1).tree
+                                : undefined,
+                            treeSource: f.type === "cascade" && f.sourceKind === "db"
+                                ? {
+                                    connection: f.src?.connection || "",
+                                    schema: f.src?.schema?.trim() || undefined,
+                                    query: (f.src?.query || "").trim(),
+                                    columns: (f.levels || []).map((l) => (l.column || "").trim()),
+                                }
+                                : undefined,
                         };
                     }),
                 };
@@ -320,6 +442,7 @@ export function fromDefinition(def) {
             attachFiles: !!raw.attachFiles, attachFrom: raw.attachFrom || [],
             lanes: (raw.lanes || []).map((l) => ({ id: l.id, name: l.name })),
             byDept: (raw.byDepartment || []).length > 0,
+            startMode: (def.startableBy || []).length ? "some" : "all", startableBy: def.startableBy || [],
             deptRows: (raw.byDepartment || []).map((r) => ({ department: r.department, approvers: r.approvers || [], skip: !!r.skip })),
             fields: (x.fields || []).map((f) =>
                 deptName && f.type === "select" && f.name.toLowerCase() === deptName ? { ...f, type: "department", options: [] } : f),
@@ -377,6 +500,7 @@ export function toDefinition(s) {
         return { ...out, ...extra };
     });
     def.notifications = buildNotifications(s.notify);
+    if (s.startMode === "some" && (s.startableBy || []).length) def.startableBy = s.startableBy;
     const depts = (s.departments || []).map((x) => x.trim()).filter(Boolean);
     if (depts.length) { def.departments = depts; def.departmentField = (s.deptField || "department").trim(); }
     return def;
@@ -392,6 +516,11 @@ export function availableFields(state, index) {
     state.steps.slice(0, index).forEach((s) => {
         if (s.type === "Form") s.fields.forEach((f) => {
             if (f.type === "heading") return;
+            if (f.type === "cascade") {
+                (f.levels || []).forEach((l) => add(l.name, `${f.label}: ${l.label || l.name}`, s.name, "select"));
+                add(f.name, f.label, s.name, "text");
+                return;
+            }
             if (f.type === "lookup") {
                 add(f.name, f.label, s.name, f.type);
                 (f.lookup?.columns || "").split(/[,;\s]+/).filter(Boolean)
@@ -481,6 +610,36 @@ export function stepIssues(st, all, depts = []) {
                     if (!l.connection) out.push(`"${label}": choose the data source.`);
                     if (!(l.query || "").trim()) out.push(`"${label}": write the query that gives the choices.`);
                     if (!(l.valueColumn || "").trim()) out.push(`"${label}": say which column holds the value.`);
+                    const used = [...(l.query || "").replace(/'(?:[^']|'')*'/g, "''").matchAll(/(?<!:):([A-Za-z_]\w*)/g)].map((m) => m[1]);
+                    const here = st.fields.indexOf(f);
+                    [...new Set(used)].forEach((n) => {
+                        const at = st.fields.findIndex((x) => (x.name || "").toLowerCase() === n.toLowerCase());
+                        if (at >= here && at >= 0) out.push(`"${label}": its query uses :${n}, a field that comes after it (or itself). Move that field above.`);
+                    });
+                }
+                if (f.type === "cascade") {
+                    const lv = f.levels || [];
+                    if (lv.length < 2 || lv.length > 5) out.push(`"${label}" needs 2 to 5 levels.`);
+                    const taken = new Set(st.fields.filter((x) => x !== f)
+                        .flatMap((x) => [x.name, ...(x.levels || []).map((l) => l.name)]).map((x) => String(x || "").toLowerCase()));
+                    taken.add((f.name || "").toLowerCase());
+                    lv.forEach((l) => {
+                        if (!/^[A-Za-z_]\w*$/.test(l.name || "")) out.push(`"${label}": a level has an invalid name.`);
+                        else if (taken.has(l.name.toLowerCase())) out.push(`"${label}": the name "${l.name}" is used by another field.`);
+                        else taken.add(l.name.toLowerCase());
+                        if (!(l.label || "").trim()) out.push(`"${label}": every level needs a label.`);
+                    });
+                    if (f.sourceKind === "db") {
+                        if (!f.src?.connection) out.push(`"${label}": choose the data source.`);
+                        if (!(f.src?.query || "").trim()) out.push(`"${label}": write the query that gives the choices.`);
+                        lv.forEach((l) => {
+                            if (!(l.column || "").trim()) out.push(`"${label}": say which column feeds "${l.label || l.name}".`);
+                        });
+                    } else {
+                        const { tree, errors } = parseTree(f.treeText, lv.length || 1);
+                        if (tree.length === 0) out.push(`"${label}": write the choices.`);
+                        errors.slice(0, 3).forEach((e) => out.push(`"${label}": ${e}`));
+                    }
                 }
                 if (f.type === "calc") {
                     const why = validateFormula(f.formula);
@@ -582,6 +741,10 @@ export function allIssues(state) {
                 out.push({ scope: s.uid, text: `${s.name}: approvals by department need the department. Add a Department field to a form before this step.` });
         }
     });
+    if (state.startMode === "some") {
+        if ((state.startableBy || []).length === 0) p("Who can start: choose at least one person or group, or switch to “Everyone”.");
+        if ((state.startableBy || []).some((a) => a.startsWith("{{"))) p("Who can start: choose people or groups, not collected values.");
+    }
     if (state.steps.length === 0) p("Add at least one step.");
     (state.links || []).forEach((l, n) => {
         const u = l.url.trim();

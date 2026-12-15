@@ -24,7 +24,7 @@ export default function Processes() {
     const [checking, setChecking] = useState(null);
 
     const load = () =>
-        api.get(isAdmin && archived ? "/api/definitions?includeArchived=true" : "/api/definitions")
+        api.get(isAdmin ? (archived ? "/api/definitions?includeArchived=true" : "/api/definitions") : "/api/definitions?startable=true")
             .then((d) => { setList(d); setError(null); })
             .catch((e) => { setList([]); setError(e); });
     useEffect(() => { load(); }, [archived]);          // eslint-disable-line
@@ -169,7 +169,12 @@ export default function Processes() {
                                 <span className="pbadge" style={{ "--c": "#4f46e5" }}><Icon name="workflow" size={20} /></span>
                                 <div className="ptitle">
                                     <b>{d.name}</b>
-                                    <small>v{d.version} · {auto ? "Also starts automatically" : "Started by a person"}</small>
+                                    <small>
+                                        v{d.version} · {auto ? "Also starts automatically" : "Started by a person"}
+                                        {isAdmin && d.definition.startableBy?.length > 0 && (
+                                            <> · <b title={d.definition.startableBy.join(", ")}>Visible to {d.definition.startableBy.length}</b></>
+                                        )}
+                                    </small>
                                 </div>
                                 {d.isArchived
                                     ? <span className="badge Cancelled">Archived</span>

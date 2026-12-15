@@ -239,6 +239,10 @@ public class DefinitionValidator
             CheckRunIf(s, p, errors);
             CheckBranch(s, p, d.Steps, errors);
             CheckNotify(d, errors);
+            if (d.StartableBy.Count > 200) errors.Add("At most 200 entries are allowed in 'who can start'.");
+            foreach (var x in d.StartableBy)
+                if (!StarterRegex.IsMatch((x ?? "").Trim()))
+                    errors.Add($"Who can start: '{x}' is not an email address, a user name or a group.");
             CheckEscalation(s, p, errors); 
             CheckEmailLook(s, p, errors);
             CheckSchedule(s, p, errors);
@@ -314,6 +318,60 @@ public class DefinitionValidator
         return errors;
     }
 
+    private static readonly Regex LevelName = new(@"^[A-Za-z_][A-Za-z0-9_]{0,59}$", RegexOptions.Compiled);
+    private static readonly Regex StarterRegex = new(
+    @"^([^\s@;,{}]+@[^\s@;,{}]+\.[^\s@;,{}]+|group:[A-Za-z0-9_.\- $]{1,64}|[A-Za-z0-9_.\-\\]{1,100})$",
+    RegexOptions.Compiled);
+    private static void CheckCascade(FieldDefinition f, string p, HashSet<string> names, List<string> errors)
+    {
+        if (f.Levels.Count is < 2 or > 5)
+        { errors.Add($"{p}: the dependent dropdowns '{f.Name}' need 2 to 5 levels."); return; }
+
+        foreach (var l in f.Levels)
+        {
+            if (!LevelName.IsMatch(l.Name ?? "")) errors.Add($"{p}: a level of '{f.Name}' has an invalid name ('{l.Name}').");
+            else if (!names.Add(l.Name)) errors.Add($"{p}: the name '{l.Name}' is used twice in this form.");
+            if (string.IsNullOrWhiteSpace(l.Label) || l.Label.Length > 60)
+                errors.Add($"{p}: every level of '{f.Name}' needs a label (up to 60 characters).");
+        }
+
+        if (f.TreeSource != null)
+        {
+            var s = f.TreeSource;
+            if (string.IsNullOrWhiteSpace(s.Connection) || string.IsNullOrWhiteSpace(s.Query))
+                errors.Add($"{p}: '{f.Name}' needs a data source and a query.");
+            if (s.Query.Length > 2000) errors.Add($"{p}: the query of '{f.Name}' is too long.");
+            if (s.Columns.Count != f.Levels.Count || s.Columns.Any(c => !CondField.IsMatch((c ?? "").Trim())))
+                errors.Add($"{p}: '{f.Name}' needs one column name for each level.");
+            return;
+        }
+
+        if (f.Tree.Count == 0) errors.Add($"{p}: '{f.Name}' has no choices.");
+
+        var total = 0;
+        void Walk(List<TreeNode> nodes, int depth)
+        {
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var n in nodes)
+            {
+                var name = (n.Name ?? "").Trim();
+                if (name.Length == 0 || name.Length > 100) { errors.Add($"{p}: a choice of '{f.Name}' must be 1 to 100 characters."); continue; }
+                if (!seen.Add(name)) errors.Add($"{p}: '{name}' is listed twice under the same parent in '{f.Name}'.");
+                if (++total > 3000)
+                {
+                    if (total == 3001) errors.Add($"{p}: '{f.Name}' has more than 3000 choices. Use a table in a database instead.");
+                    return;
+                }
+                if (n.Children.Count > 0)
+                {
+                    if (depth + 1 >= f.Levels.Count)
+                        errors.Add($"{p}: '{name}' has choices below it, but '{f.Name}' has only {f.Levels.Count} levels.");
+                    else Walk(n.Children, depth + 1);
+                }
+            }
+        }
+        Walk(f.Tree, 0);
+    }
     private static string? CheckSchema(string? schema, bool allowPlaceholder)
     {
         if (string.IsNullOrWhiteSpace(schema)) return null;
@@ -375,6 +433,7 @@ public class DefinitionValidator
                 errors.Add($"{p}: the width of '{f.Name}' is not valid.");
             if ((f.Help?.Length ?? 0) > 300) errors.Add($"{p}: the help text of '{f.Name}' is too long (300 characters).");
             if ((f.Placeholder?.Length ?? 0) > 100) errors.Add($"{p}: the hint of '{f.Name}' is too long (100 characters).");
+            if (f.Type == "cascade") CheckCascade(f, p, names, errors);
         }
     }
 }

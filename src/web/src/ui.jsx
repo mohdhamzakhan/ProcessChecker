@@ -123,16 +123,38 @@ const decimalsOf = (f) => {
 const fmtNum = (v, dec) => v.toLocaleString(undefined, { minimumFractionDigits: dec, maximumFractionDigits: dec });
 
 const filled = (f, v) => {
+    if (f.type === "cascade") { const r = cascadePath(f, v); return r.complete && r.picked.length > 0; }
     if (f.type === "daterange") return !!v[`${f.name}_from`] && !!v[`${f.name}_to`];
     if (f.type === "checkbox") return !!v[f.name];
     if (f.type === "checklist") return (v[f.name] || []).length > 0;
     return String(v[f.name] ?? "").trim() !== "";
 };
 
+/** The path chosen in a dependent dropdown group, and whether it reaches the end of its branch. */
+function cascadePath(f, v) {
+    let nodes = f.tree || [];
+    const picked = [];
+    for (const lv of f.levels || []) {
+        if (!nodes.length) return { picked, complete: true };
+        const n = nodes.find((x) => x.name === v[lv.name]);
+        if (!n) return { picked, complete: false, next: lv };
+        picked.push(n.name);
+        nodes = n.children || [];
+    }
+    return { picked, complete: true };
+}
+
 function validateForm(fields, v, hidden) {
     const e = {};
     fields.forEach((f) => {
         if (f.type === "heading" || f.type === "calc" || hidden.has(f.name)) return;
+        if (f.type === "cascade") {
+            if (f.required) {
+                const r = cascadePath(f, v);
+                if (!r.complete) e[f.name] = `Choose ${r.next.label || r.next.name}.`;
+            }
+            return;
+        }
         if (f.type === "daterange") {
             const a = v[`${f.name}_from`], b = v[`${f.name}_to`];
             if (!a && !b) { if (f.required) e[f.name] = "Choose the first and the last day."; }
@@ -179,16 +201,81 @@ function calcValues(fields, eff, context, hidden) {
 const sizeText = (n) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
 const minHalf = (w) => (w === "third" || w === "quarter" ? "half" : w);
 
+const textOf = (v) => (Array.isArray(v) ? v.join(", ") : v === null || v === undefined ? "" : String(v));
+
+/** A dropdown whose choices come from the database. When it depends on other fields, it reloads when they change. */
+function LookupSelect({ f, parents, parentLabels, lookupBase, preview, selectProps, onReset }) {
+    const deps = f.dependsOn || [];
+    const key = parents.join("\u0001");
+    const waiting = deps.length > 0 && parents.some((p) => !String(p).trim());
+    const [st, setSt] = useState({ loading: false, options: [], error: "", truncated: false });
+    const prevKey = useRef(key);
+    const reset = useRef(onReset);
+    reset.current = onReset;
+
+    useEffect(() => {
+        // a new value in a parent field: the old choice no longer fits
+        if (prevKey.current !== key) { prevKey.current = key; reset.current(); }
+
+        if (preview || !lookupBase) return undefined;
+        if (waiting) { setSt({ loading: false, options: [], error: "", truncated: false }); return undefined; }
+
+        let off = false;
+        setSt((s) => ({ ...s, loading: true, error: "" }));
+        const qs = deps.map((p, i) => `${encodeURIComponent(p)}=${encodeURIComponent(parents[i])}`).join("&");
+        api.get(`${lookupBase}/${encodeURIComponent(f.name)}${qs ? `?${qs}` : ""}`)
+            .then((r) => { if (!off) setSt({ loading: false, options: r.options, error: "", truncated: !!r.truncated }); })
+            .catch((e) => { if (!off) setSt({ loading: false, options: [], error: e.message, truncated: false }); });
+        return () => { off = true; };
+    }, [key, lookupBase, preview, f.name]);        // eslint-disable-line react-hooks/exhaustive-deps
+
+    const placeholder = preview
+        ? (deps.length ? `Choices depend on ${parentLabels.join(" and ")}` : "Loaded from the database when the form opens")
+        : waiting ? `Choose ${parentLabels.join(" and ")} first`
+            : st.loading ? "Loading…"
+                : st.options.length ? "Select…" : "No choices found";
+
+    return (
+        <>
+            <select {...selectProps} disabled={preview || waiting || st.loading}>
+                <option value="">{placeholder}</option>
+                {st.options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+            </select>
+            {st.error && <div className="ff-err">{st.error}</div>}
+            {st.truncated && <div className="ff-help">Showing the first 500 choices.</div>}
+        </>
+    );
+}
+
 /** The form people fill in. `preview` = the designer's try-it version (no submit). `context` = values of earlier steps. */
-export function DynamicForm({ fields, allowUpload, onSubmit, busy, submitLabel = "Submit", preview = false, context, lookupBase }) {
+export function DynamicForm({ fields: baseFields, allowUpload, onSubmit, busy, submitLabel = "Submit", preview = false, context, lookupBase, treeBase }) {
     const uid = useId();
     const formRef = useRef(null);
+
+    const [trees, setTrees] = useState({});
+    const remoteNames = useMemo(
+        () => baseFields.filter((f) => f.type === "cascade" && f.remoteTree).map((f) => f.name), [baseFields]);
+    useEffect(() => {
+        if (preview || !treeBase || remoteNames.length === 0) return undefined;
+        let off = false;
+        remoteNames.forEach((name) => {
+            setTrees((s) => ({ ...s, [name]: { loading: true, tree: [], error: "" } }));
+            api.get(`${treeBase}/${encodeURIComponent(name)}`)
+                .then((r) => { if (!off) setTrees((s) => ({ ...s, [name]: { loading: false, tree: r.tree, error: "", truncated: !!r.truncated } })); })
+                .catch((e) => { if (!off) setTrees((s) => ({ ...s, [name]: { loading: false, tree: [], error: e.message } })); });
+        });
+        return () => { off = true; };
+    }, [remoteNames, treeBase, preview]);
+    const fields = useMemo(
+        () => baseFields.map((f) => (f.remoteTree ? { ...f, tree: trees[f.name]?.tree || [] } : f)), [baseFields, trees]);
+
     const [values, setValues] = useState(() => {
         const v = {};
         fields.forEach((f) => {
             if (f.type === "heading" || f.type === "calc") return;
             if (f.type === "daterange") { v[`${f.name}_from`] = ""; v[`${f.name}_to`] = ""; }
             else if (f.type === "checklist") v[f.name] = [];
+            else if (f.type === "cascade") (f.levels || []).forEach((l) => { v[l.name] = ""; });
             else v[f.name] = f.type === "checkbox" ? false : "";
         });
         return v;
@@ -198,19 +285,19 @@ export function DynamicForm({ fields, allowUpload, onSubmit, busy, submitLabel =
     const [drag, setDrag] = useState(false);
 
     // lists from a data source are loaded from the server when the form opens
-    const lookupNames = useMemo(() => fields.filter((f) => f.type === "lookup").map((f) => f.name), [fields]);
-    const [lists, setLists] = useState({});
-    useEffect(() => {
-        if (preview || !lookupBase || lookupNames.length === 0) return undefined;
-        let off = false;
-        lookupNames.forEach((name) => {
-            setLists((s) => ({ ...s, [name]: { loading: true, options: [] } }));
-            api.get(`${lookupBase}/${encodeURIComponent(name)}`)
-                .then((r) => { if (!off) setLists((s) => ({ ...s, [name]: { loading: false, options: r.options, truncated: r.truncated } })); })
-                .catch((e) => { if (!off) setLists((s) => ({ ...s, [name]: { loading: false, options: [], error: e.message } })); });
-        });
-        return () => { off = true; };
-    }, [lookupNames, lookupBase, preview]);
+    //const lookupNames = useMemo(() => fields.filter((f) => f.type === "lookup").map((f) => f.name), [fields]);
+    //const [lists, setLists] = useState({});
+    //useEffect(() => {
+    //    if (preview || !lookupBase || lookupNames.length === 0) return undefined;
+    //    let off = false;
+    //    lookupNames.forEach((name) => {
+    //        setLists((s) => ({ ...s, [name]: { loading: true, options: [] } }));
+    //        api.get(`${lookupBase}/${encodeURIComponent(name)}`)
+    //            .then((r) => { if (!off) setLists((s) => ({ ...s, [name]: { loading: false, options: r.options, truncated: r.truncated } })); })
+    //            .catch((e) => { if (!off) setLists((s) => ({ ...s, [name]: { loading: false, options: [], error: e.message } })); });
+    //    });
+    //    return () => { off = true; };
+    //}, [lookupNames, lookupBase, preview]);
 
     const { hidden, eff } = useMemo(() => computeVisibility(fields, values, context), [fields, values, context]);
     const calcs = useMemo(() => calcValues(fields, eff, context, hidden), [fields, eff, context, hidden]);
@@ -232,13 +319,13 @@ export function DynamicForm({ fields, allowUpload, onSubmit, busy, submitLabel =
     const fid = (n) => `${uid}-${n}`;
     const clearError = (name) => setErrors((e) => (e[name] ? { ...e, [name]: undefined } : e));
     const set = (name, val) => { setValues((s) => ({ ...s, [name]: val })); clearError(name); };
-    const setRange = (name, part, val) => {
+    const setLevel = (f, i, val) => {
         setValues((s) => {
-            const next = { ...s, [`${name}_${part}`]: val };
-            if (part === "from" && (!s[`${name}_to`] || s[`${name}_to`] < val)) next[`${name}_to`] = val;
+            const next = { ...s, [f.levels[i].name]: val };
+            f.levels.slice(i + 1).forEach((l) => { next[l.name] = ""; });     // a new choice above clears the ones below
             return next;
         });
-        clearError(name);
+        clearError(f.name);
     };
 
     const submit = (e) => {
@@ -301,7 +388,52 @@ export function DynamicForm({ fields, allowUpload, onSubmit, busy, submitLabel =
                     {errors[f.name] && <div className="ff-err">{errors[f.name]}</div>}
                 </>
             ));
-
+        if (f.type === "cascade") {
+            const levels = f.levels || [];
+            const demo = !!f.remoteTree && preview;                                    // the designer's preview cannot load the real list
+            const T = f.remoteTree && !preview ? (trees[f.name] || { loading: true, tree: [], error: "" }) : null;
+            let nodes = f.tree || [];
+            let open = true;
+            const chain = levels.map((lv, i) => {
+                const val = values[lv.name] ?? "";
+                const loading = i === 0 && !!T?.loading;
+                const row = {
+                    lv, nodes: open ? nodes : [], val, demo, loading, wait: !open && !demo,
+                    none: open && !demo && !loading && nodes.length === 0,
+                };
+                const picked = open ? nodes.find((x) => x.name === val) : null;
+                nodes = picked ? picked.children || [] : [];
+                open = !!picked;
+                return row;
+            });
+            const cols = ["half", "third", "quarter"].includes(f.width) ? 1 : Math.min(levels.length, 3);
+            return wrap(f, (
+                <>
+                    {plainHead(f)}
+                    <div className="ff-levels" style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` }}>
+                        {chain.map((c, i) => (
+                            <div key={c.lv.name} className="ff-lvl">
+                                <small>{c.lv.label || c.lv.name}</small>
+                                <select id={i === 0 ? fid(f.name) : undefined} value={c.val}
+                                    disabled={c.demo || c.loading || c.wait || c.none}
+                                    aria-invalid={!!errors[f.name]} onChange={(e) => setLevel(f, i, e.target.value)}>
+                                    <option value="">
+                                        {c.demo ? "Loaded from the database when the form opens"
+                                            : c.loading ? "Loading…"
+                                                : c.wait ? `Choose ${levels[i - 1].label || levels[i - 1].name} first`
+                                                    : c.none ? "Not needed" : `Select ${c.lv.label || c.lv.name}…`}
+                                    </option>
+                                    {c.nodes.map((n) => <option key={n.name} value={n.name}>{n.name}</option>)}
+                                </select>
+                            </div>
+                        ))}
+                    </div>
+                    {T?.error && <div className="ff-err">{T.error}</div>}
+                    {T?.truncated && <div className="ff-help">Only the first 5000 rows of the list are used.</div>}
+                    {foot(f)}
+                </>
+            ));
+        }
         if (f.type === "radio") {
             const cur = values[f.name] ?? "";
             return wrap(f, (
@@ -367,15 +499,12 @@ export function DynamicForm({ fields, allowUpload, onSubmit, busy, submitLabel =
         };
         let control;
         if (f.type === "lookup") {
-            const L = lists[f.name] || { loading: !preview, options: [] };
+            const deps = f.dependsOn || [];
             control = (
-                <select {...common} disabled={preview || L.loading}>
-                    <option value="">
-                        {preview ? "Loaded from the database when the form opens"
-                            : L.loading ? "Loading…" : L.options.length ? "Select…" : "No choices found"}
-                    </option>
-                    {L.options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-                </select>
+                <LookupSelect f={f} lookupBase={lookupBase} preview={preview} selectProps={common}
+                    parents={deps.map((p) => textOf(eff[p]))}
+                    parentLabels={deps.map((p) => fields.find((x) => x.name.toLowerCase() === p.toLowerCase())?.label || p)}
+                    onReset={() => set(f.name, "")} />
             );
         }
         else if (f.type === "textarea") control = <textarea rows={3} placeholder={f.placeholder || undefined} {...common} />;
@@ -390,14 +519,7 @@ export function DynamicForm({ fields, allowUpload, onSubmit, busy, submitLabel =
         else if (f.type === "date") control = <input type="date" {...common} />;
         else if (f.type === "time") control = <input type="time" {...common} />;
         else control = <input type="text" placeholder={f.placeholder || undefined} {...common} />;
-        return wrap(f, (
-            <>
-                {head(f)}{control}
-                {f.type === "lookup" && lists[f.name]?.error && <div className="ff-err">{lists[f.name].error}</div>}
-                {f.type === "lookup" && lists[f.name]?.truncated && <div className="ff-help">Showing the first 500 choices.</div>}
-                {foot(f)}
-            </>
-        ));
+        return wrap(f, <>{head(f)}{control}{foot(f)}</>);
     };
 
     return (
@@ -493,6 +615,10 @@ function answerText(f, v) {
         case "date": return fmtDay(v[f.name]);
         case "time": return fmtClock(v[f.name]);
         case "checkbox": return v[f.name] ? "Yes" : "No";
+        case "cascade": {
+            const parts = (f.levels || []).map((l) => v[l.name]).filter(Boolean);
+            return parts.length ? parts.join(" › ") : "–";
+        }
         default: {
             const x = v[f.name];
             return x === undefined || x === null || x === "" ? "–" : String(x);

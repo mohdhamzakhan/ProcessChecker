@@ -3,7 +3,8 @@ import { api } from "../api";
 import { DropZone, FIELD_MIME, endDrag, startDrag } from "./dnd";
 import {
     FIELD_ORDER, FIELD_TYPES, STEP_TYPES, availableFields, isEmail, isPlaceholder, CHOICE_TYPES,
-    newField, slugKey, slugName, unique, placeholderNames, uid, OPS, condSummary, invertConditions, emptyNotify, lanesCount, removeLane
+    newField, slugKey, slugName, unique, placeholderNames, uid, OPS, condSummary, invertConditions, emptyNotify, lanesCount, removeLane,
+    allNames, cascadeDefaults, countByLevel, levelChoices, parseTree
 } from "./model";
 import Icon from "./Icon";
 import UserPicker from "../UserPicker";
@@ -191,11 +192,16 @@ function TestQuery({ connection, schema, query, onColumns }) {
 function FormPreview({ fields, allowUpload, departments }) {
     if (!fields.length) return null;
     const shown = fields.map((f) =>
-        f.type === "department" ? { ...f, type: "select", options: (departments || []).filter(Boolean) } : f);
+        f.type === "department" ? { ...f, type: "select", options: (departments || []).filter(Boolean) }
+            : f.type === "cascade"
+                ? (f.sourceKind === "db"
+                    ? { ...f, tree: [], remoteTree: true }
+                    : { ...f, tree: parseTree(f.treeText, (f.levels || []).length || 1).tree })
+                : f);
     return (
         <details className="preview">
-            <summary>Preview the form (try it: show/hide rules and calculations work)</summary>
-            <DynamicForm key={shown.map((f) => `${f.name}:${f.type}`).join("|")}
+            <summary>Preview the form (try it: show/hide rules, calculations and dependent dropdowns work)</summary>
+            <DynamicForm key={shown.map((f) => `${f.name}:${f.type}:${(f.levels || []).map((l) => l.name).join(",")}`).join("|")}
                 fields={shown} allowUpload={allowUpload} preview />
         </details>
     );
@@ -340,11 +346,13 @@ function ShowIfEditor({ f, index, fields, earlier, departments, deptField, patch
 
     const above = fields.slice(0, index)
         .filter((x) => !["heading", "calc", "daterange"].includes(x.type))
-        .map((x) => ({
-            name: x.type === "department" ? (deptField || "department") : x.name,
-            label: x.label || x.name, type: x.type, group: "above",
-            options: x.type === "department" ? (departments || []).filter(Boolean) : (x.options || []).map((o) => o.trim()).filter(Boolean),
-        }));
+        .flatMap((x) => x.type === "cascade"
+            ? levelChoices(x)
+            : [{
+                name: x.type === "department" ? (deptField || "department") : x.name,
+                label: x.label || x.name, type: x.type, group: "above",
+                options: x.type === "department" ? (departments || []).filter(Boolean) : (x.options || []).map((o) => o.trim()).filter(Boolean),
+            }]);
     const seen = new Set(above.map((a) => a.name.toLowerCase()));
     const before = (earlier || [])
         .filter((e) => !seen.has(e.name.toLowerCase()))
@@ -420,6 +428,12 @@ function LookupEditor({ f, patch, connections, fields }) {
             <p className="muted small">
                 {queryHint(conn?.type)} Example: <code>SELECT NAME, EMAIL FROM SUPPLIERS WHERE CATEGORY = 'FLIGHT' ORDER BY NAME</code>
             </p>
+            <p className="muted small">
+                <b>Dependent list:</b> to make the choices depend on another field above this one, write its <i>field name</i> in the query with a colon,
+                for example <code>WHERE COUNTRY = :country</code>. The list stays disabled until that field has a value, and it clears and reloads
+                when the value changes. Use <b>Test query</b> with a sample such as <code>{`{"country": "India"}`}</code>.
+                A list can depend on several fields (<code>:country</code> and <code>:state</code>).
+            </p>
             {l.connection && l.query && (
                 <TestQuery connection={l.connection} schema={l.schema} query={l.query} onColumns={setCols} />
             )}
@@ -436,6 +450,117 @@ function LookupEditor({ f, patch, connections, fields }) {
                 The chosen value is saved as <code>{`{{${f.name}}}`}</code>. A kept column such as EMAIL is saved as <code>{`{{${f.name}_EMAIL}}`}</code>,
                 so a later step can send an email to the chosen supplier.
             </p>
+        </>
+    );
+}
+
+function CascadeEditor({ f, patch, fields, connections = [] }) {
+    const levels = f.levels || [];
+    const db = f.sourceKind === "db";
+    const src = f.src || {};
+    const setSrc = (p) => patch(f.uid, { src: { ...src, ...p } });
+    const [cols, setCols] = useState([]);
+    const { tree, errors } = db ? { tree: [], errors: [] } : parseTree(f.treeText, levels.length || 1);
+    const counts = countByLevel(tree, levels.length);
+    const others = allNames(fields.filter((x) => x.uid !== f.uid));
+    const conn = connections.find((c) => c.name === src.connection);
+    const listId = `cc-${f.uid}`;
+
+    const free = (label, i, list) => {
+        const taken = new Set(others);
+        taken.add((f.name || "").toLowerCase());
+        list.forEach((l, j) => { if (j !== i) taken.add(l.name.toLowerCase()); });
+        return unique(slugName(label) || `level_${i + 1}`, taken, "_");
+    };
+    const setLevels = (next) => patch(f.uid, { levels: next });
+    const setLabel = (i, label) =>
+        setLevels(levels.map((l, j) => (j === i ? { ...l, label, name: l.nameAuto ? free(label, i, levels) : l.name } : l)));
+    const setName = (i, raw) =>
+        setLevels(levels.map((l, j) => (j === i ? { ...l, name: raw.toLowerCase().replace(/[^a-z0-9_]/g, "_"), nameAuto: false } : l)));
+    const setColumn = (i, v) => setLevels(levels.map((l, j) => (j === i ? { ...l, column: v } : l)));
+    const add = () => {
+        const list = [...levels, { name: "", label: `Level ${levels.length + 1}`, nameAuto: true, column: "" }];
+        const i = list.length - 1;
+        list[i].name = free(list[i].label, i, list);
+        setLevels(list);
+    };
+
+    return (
+        <>
+            <div className="small" style={{ fontWeight: 700 }}>Where do the choices come from?</div>
+            <label className="inline">
+                <input type="radio" checked={!db} onChange={() => patch(f.uid, { sourceKind: "typed" })} />
+                Typed here in the designer (no database)
+            </label>
+            <label className="inline">
+                <input type="radio" checked={db} onChange={() => patch(f.uid, { sourceKind: "db" })} />
+                From a database table
+            </label>
+
+            <div className="small" style={{ fontWeight: 700 }}>
+                Levels (the dropdowns, in order){db && " and the column of each"}
+            </div>
+            <datalist id={listId}>{cols.map((c) => <option key={c} value={c} />)}</datalist>
+            {levels.map((l, i) => (
+                <div key={i} className="wrow">
+                    <input value={l.label} placeholder={`Level ${i + 1}`} onChange={(e) => setLabel(i, e.target.value)} />
+                    <input className="mono" style={{ flex: "0 0 30%" }} value={l.name} title="The name used as {{name}}"
+                        onChange={(e) => setName(i, e.target.value)} />
+                    {db && (
+                        <input className="mono" style={{ flex: "0 0 28%" }} list={listId} value={l.column || ""} placeholder="column"
+                            title="The column of the query that holds this level" onChange={(e) => setColumn(i, e.target.value)} />
+                    )}
+                    <button type="button" className="icon danger" disabled={levels.length <= 2} title="Remove this level"
+                        onClick={() => setLevels(levels.filter((_, j) => j !== i))}><Icon name="trash" size={15} /></button>
+                </div>
+            ))}
+            <button type="button" className="secondary" disabled={levels.length >= 5} onClick={add}>+ Add a level</button>
+
+            {db ? (
+                <>
+                    <label><span>Data source</span>
+                        <select value={src.connection || ""} onChange={(e) => setSrc({ connection: e.target.value, schema: "" })}>
+                            <option value="">-- choose --</option>
+                            {connections.map((c) => <option key={c.name} value={c.name}>{c.name} ({c.type})</option>)}
+                        </select></label>
+                    <SchemaSelect connection={src.connection} value={src.schema || ""} onChange={(v) => setSrc({ schema: v })} fields={fields} />
+                    <label><span>Query (one row for each combination)</span>
+                        <textarea className="code" rows={4} value={src.query || ""} onChange={(e) => setSrc({ query: e.target.value })} /></label>
+                    <p className="muted small" style={{ margin: 0 }}>
+                        {queryHint(conn?.type)} Example: <code>SELECT COUNTRY, STATE, CITY FROM PLACES ORDER BY COUNTRY, STATE, CITY</code>.
+                        The first column feeds level 1, the second level 2, and so on. Up to 5000 rows.
+                        A row with an empty value at some level ends its branch there. A table of rows is not needed per level.
+                    </p>
+                    {src.connection && src.query && (
+                        <TestQuery connection={src.connection} schema={src.schema} query={src.query} onColumns={setCols} />
+                    )}
+                    <p className="muted small" style={{ margin: 0 }}>
+                        The list is read from the database each time the form opens, and checked again when it is sent.
+                        Each level is saved on its own: {levels.map((l) => <code key={l.name}>{`{{${l.name}}}`}</code>)}.
+                        The whole path is saved as <code>{`{{${f.name}}}`}</code>.
+                    </p>
+                </>
+            ) : (
+                <>
+                    <label><span>Choices (indent each choice under its parent)</span>
+                        <textarea className="code" rows={12} spellCheck={false} value={f.treeText || ""}
+                            onChange={(e) => patch(f.uid, { treeText: e.target.value })} /></label>
+                    <p className="muted small" style={{ margin: 0 }}>
+                        Indent with spaces. Or write one path per line (<code>India &gt; Gujarat &gt; Pune</code>), or paste rows copied from Excel.
+                        The same name can appear under different parents. A choice without children ends its branch, so the levels below it show “Not needed”.
+                    </p>
+                    <pre style={{ fontSize: 12, margin: 0 }}>{"India\n  Gujarat\n    Ahmedabad\n    Sanand\n  Maharashtra\n    Pune\nUnited States\n  Texas\n    Austin"}</pre>
+                    <p className="small" style={{ margin: 0 }}>
+                        {levels.map((l, i) => `${counts[i]} ${l.label || l.name}`).join(" · ")}
+                    </p>
+                    {errors.slice(0, 5).map((e, i) => <div key={i} className="field-err">{e}</div>)}
+                    {errors.length > 5 && <div className="field-err">…and {errors.length - 5} more.</div>}
+                    <p className="muted small" style={{ margin: 0 }}>
+                        Each level is saved on its own: {levels.map((l) => <code key={l.name}>{`{{${l.name}}}`}</code>)}. The whole path is saved as <code>{`{{${f.name}}}`}</code>.
+                        “Required” means: choose down to the last available level.
+                    </p>
+                </>
+            )}
         </>
     );
 }
@@ -469,8 +594,11 @@ function FieldBuilder({ fields, onChange, extra = [], earlier = [], departments 
         }
         patch(f.uid, change);
     };
-    const setType = (f, type) =>
-        patch(f.uid, { type, options: CHOICE_TYPES.includes(type) && f.options.length === 0 ? ["Option 1", "Option 2", "Option 3"] : f.options });
+    const setType = (f, type) => {
+        const p = { type, options: CHOICE_TYPES.includes(type) && f.options.length === 0 ? ["Option 1", "Option 2", "Option 3"] : f.options };
+        if (type === "cascade" && (f.levels || []).length < 2) Object.assign(p, cascadeDefaults(fields));
+        patch(f.uid, p);
+    };
 
     const applyLayout = (w) =>
         onChange(fields.map((x) => {
@@ -573,6 +701,7 @@ function FieldBuilder({ fields, onChange, extra = [], earlier = [], departments 
                                         </p>
                                     )}
                                     {f.type === "calc" && <CalcEditor f={f} patch={patch} choices={[...extra, ...numericAbove(fields, i)]} />}
+                                    {f.type === "cascade" && <CascadeEditor f={f} patch={patch} fields={fields} connections={connections} />}
                                     {f.type === "lookup" && <LookupEditor f={f} patch={patch} connections={connections} fields={earlier} />}
 
                                     <ShowIfEditor f={f} index={i} fields={fields} earlier={earlier}
@@ -758,6 +887,32 @@ function NotifyEditor({ state, change, fields }) {
         </div>
     );
 }
+
+function StartersEditor({ state, change }) {
+    const mode = state.startMode || "all";
+    return (
+        <div className="sect">
+            <h5>Who can start this process?</h5>
+            <label className="inline">
+                <input type="radio" checked={mode === "all"} onChange={() => change((s) => ({ ...s, startMode: "all" }))} />
+                Everyone who signs in
+            </label>
+            <label className="inline">
+                <input type="radio" checked={mode === "some"} onChange={() => change((s) => ({ ...s, startMode: "some" }))} />
+                Only these people and groups
+            </label>
+            {mode === "some" && (
+                <UserPicker value={state.startableBy || []} placeholder="Search people or groups…"
+                    onChange={(v) => change((s) => ({ ...s, startableBy: v }))} />
+            )}
+            <p className="muted small" style={{ margin: 0 }}>
+                Other people do not see this process on the Processes page and cannot start it. Administrators always see everything.
+                This does not change who can see a <i>request</i>: approvers, assignees, observers and requesters still see the requests they take part in.
+            </p>
+        </div>
+    );
+}
+
 export function ProcessProps({ state, change, connections, dirty, onSelect }) {
     const t = state.trigger;
     const fields = availableFields(state, state.steps.length);
@@ -851,6 +1006,7 @@ export function ProcessProps({ state, change, connections, dirty, onSelect }) {
                     {!state.isNew && (state.requesters || []).length > 0 &&
                         <ApplyRequesters processKey={state.key} disabled={dirty} />}
                 </div>
+                <StartersEditor state={state} change={change} />
                 <NotifyEditor state={state} change={change} fields={availableFields(state, state.steps.length)} />
                 <DepartmentsEditor state={state} change={change} />
                 <HierarchyView state={state} change={change} onSelect={onSelect} />

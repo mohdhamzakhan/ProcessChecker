@@ -3066,3 +3066,28 @@ form.ff .ff-optitem input[type] {
         grid-column: span 12;
     }
 }
+/* ---- dependent dropdowns ---- */
+.ff-levels {
+    display: grid;
+    gap: 12px;
+}
+
+.ff-lvl small {
+    display: block;
+    margin-bottom: 4px;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: .05em;
+    text-transform: uppercase;
+    color: var(--muted);
+}
+
+.ff-lvl select {
+    width: 100%;
+}
+
+@media (max-width: 600px) {
+    .ff-levels {
+        grid-template-columns: 1fr !important;
+    }
+}

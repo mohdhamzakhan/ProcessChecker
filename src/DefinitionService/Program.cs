@@ -80,8 +80,7 @@ app.MapPost("/api/definitions", async (
     return Results.Created($"/api/definitions/{entity.Key}", ToResponse(entity));
 });
 
-// List the latest version of every process
-app.MapGet("/api/definitions", async (DefinitionDb db, bool? includeArchived) =>
+app.MapGet("/api/definitions", async (HttpContext http, DefinitionDb db, bool? includeArchived, bool? startable) =>
 {
     var latest = await db.Definitions
         .Where(d => d.Version == db.Definitions.Where(x => x.Key == d.Key).Max(x => x.Version))
@@ -89,8 +88,23 @@ app.MapGet("/api/definitions", async (DefinitionDb db, bool? includeArchived) =>
         .OrderBy(d => d.Name)
         .ToListAsync();
 
-    return latest.Select(ToResponse);
+    IEnumerable<DefinitionResponse> items = latest.Select(ToResponse);
+    if (startable == true && !http.IsAdmin())            // the Processes page: only what this person may start
+        items = items.Where(r => r.IsActive && !r.IsArchived && http.CanStart(r.Definition.StartableBy));
+    return items.ToList();
 });
+
+// List the latest version of every process
+//app.MapGet("/api/definitions", async (DefinitionDb db, bool? includeArchived) =>
+//{
+//    var latest = await db.Definitions
+//        .Where(d => d.Version == db.Definitions.Where(x => x.Key == d.Key).Max(x => x.Version))
+//        .Where(d => includeArchived == true || !d.IsArchived)
+//        .OrderBy(d => d.Name)
+//        .ToListAsync();
+
+//    return latest.Select(ToResponse);
+//});
 
 // Latest version of one process
 app.MapGet("/api/definitions/{key}", async (string key, DefinitionDb db) =>

@@ -78,6 +78,7 @@ export function computeVisibility(fields, values, context) {
             else if (f.type === "checklist") eff[f.name] = [];
             else if (f.type === "daterange") { eff[`${f.name}_from`] = ""; eff[`${f.name}_to`] = ""; }
             else if (f.type !== "calc") eff[f.name] = "";
+            else if (f.type === "cascade") (f.levels || []).forEach((l) => { eff[l.name] = ""; });
         }
     });
     return { hidden, eff };
