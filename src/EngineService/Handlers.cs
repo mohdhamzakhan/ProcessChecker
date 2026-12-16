@@ -1,9 +1,10 @@
-﻿using System.Globalization;
+﻿using Microsoft.EntityFrameworkCore;
+using ProcessChecker.Contracts;
+using System.Globalization;
 using System.Net;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
-using ProcessChecker.Contracts;
 
 namespace EngineService;
 
@@ -720,4 +721,42 @@ public class ParallelHandler : IStepHandler
 
     public Task<StepResult> StartAsync(StepContext ctx, CancellationToken ct) =>
         Task.FromResult(StepResult.Done(new { lanes = ctx.Def.Lanes.Select(l => l.Name).ToList() }));
+}
+
+// ------------------------------------------------------------ Serial (the next number of a running series)
+public class SerialHandler : IStepHandler
+{
+    private readonly DbContextOptions<EngineDb> _db;
+    public SerialHandler(DbContextOptions<EngineDb> db) => _db = db;
+
+    public string Type => StepTypes.Serial;
+
+    public async Task<StepResult> StartAsync(StepContext ctx, CancellationToken ct)
+    {
+        var d = ctx.Def;
+        var field = string.IsNullOrWhiteSpace(d.SerialField) ? "serial" : d.SerialField.Trim();
+
+        // never take a second number for the same request (a retry of this step, or a restart)
+        var existing = ctx.Data.GetString(field);
+        if (!string.IsNullOrEmpty(existing)) return StepResult.Done(new { serial = existing, reused = true });
+
+        var now = DateTime.Now;
+        var prefix = Serials.Fill(d.Prefix, now);
+        var suffix = Serials.Fill(d.Suffix, now);
+        var digits = d.Digits ?? 5;
+        var first = d.StartAt ?? 1;
+
+        // one counter for each process and each filled-in prefix and suffix, so {yyyy} or {MM} restarts the series by itself
+        var scope = $"{ctx.Instance.ProcessKey}|{prefix}|{suffix}";
+        long value;
+        try { value = await Serials.NextAsync(_db, scope, first, ct); }
+        catch (Exception ex) when (ex is not OperationCanceledException) { return StepResult.Fail(ex.Message); }
+
+        var number = Serials.Format(prefix, suffix, value, digits);
+        ctx.Data.Set(field, number);
+        ctx.Data.Set($"{ctx.Step.StepKey}.{field}", number);
+        if (d.SetTitle) ctx.Instance.Title = number.Length > 300 ? number[..300] : number;
+
+        return StepResult.Done(new { serial = number, number = value });
+    }
 }

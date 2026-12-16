@@ -323,6 +323,11 @@ export default function InstanceDetail() {
     return (
         <>
             <h2>{s.title} <Badge status={s.status} /></h2>
+            {detail.steps.filter((st) => st.type === "Serial" && st.status === "Completed" && st.output?.serial).map((st) => (
+                <p key={st.id} style={{ margin: "0 0 8px" }}>
+                    <span className="badge Running" style={{ fontSize: 13 }}>{st.output.serial}</span>
+                </p>
+            ))}
             <p className="muted">
                 {s.processName} v{s.processVersion} · started {fmt(s.createdAt)}
                 {s.startedBy && ` by ${s.startedBy}`}
@@ -389,7 +394,7 @@ export default function InstanceDetail() {
 
             {actives.map((st) => (
                 <StepAction key={st.id + st.status} detail={detail} step={st} user={user} ids={ids}
-                    isAdmin={isAdmin} isStarter={isStarter} canWork={canWork} onDone={(d) => setDetail(d)} treeBase={`${base}/tree`} />
+                    isAdmin={isAdmin} isStarter={isStarter} canWork={canWork} onDone={(d) => setDetail(d)} />
             ))}
             {canCancel && <button className="secondary" onClick={cancel}>Cancel request</button>}
             {isAdmin && <AgeTool detail={detail} onDone={load} />}

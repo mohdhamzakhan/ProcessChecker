@@ -127,7 +127,13 @@ public class AwayEntity
     public bool Active { get; set; } = true;
     public DateTime CreatedAt { get; set; } = DateTime.Now;
 }
-
+public class SerialCounter
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public string ScopeKey { get; set; } = "";     // process + the prefix and suffix after the dates are filled in
+    public long LastValue { get; set; }
+    public DateTime UpdatedAt { get; set; } = DateTime.Now;
+}
 public record DelegateRequest(string? To);
 public record AwayRequest(string? DelegateTo, DateTime? FromAt, DateTime? ToAt, bool? HandOverNow);
 public record ObserversRequest(string[]? Observers);

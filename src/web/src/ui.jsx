@@ -327,6 +327,14 @@ export function DynamicForm({ fields: baseFields, allowUpload, onSubmit, busy, s
         });
         clearError(f.name);
     };
+    const setRange = (name, part, val) => {
+        setValues((s) => {
+            const next = { ...s, [`${name}_${part}`]: val };
+            if (part === "from" && (!s[`${name}_to`] || s[`${name}_to`] < val)) next[`${name}_to`] = val;
+            return next;
+        });
+        clearError(name);
+    };
 
     const submit = (e) => {
         e.preventDefault();

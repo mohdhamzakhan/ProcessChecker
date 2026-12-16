@@ -10,7 +10,7 @@ import { LinksProps, ProcessProps, StepProps } from "./Props";
 import {
     STEP_GROUPS, STEP_ORDER, STEP_TYPES, allIssues, blankState, buildTree, condSummary, countInside,
     fromDefinition, insertStep, laneSize, locate, moveStep, newStep, removeStep, shiftStep,
-    slugKey, stepIssues, toDefinition, uid, unique, laneDefs
+    slugKey, stepIssues, toDefinition, uid, unique, laneDefs, serialExample
 } from "./model";
 import "./designer.css";
 
@@ -28,6 +28,7 @@ function summary(st) {
         case "Decision": return st.condition?.conditions?.length ? `If ${condSummary(st.condition)}` : "No condition yet";
         case "End": return `${st.outcome || "Completed"}${st.reason ? ` · ${st.reason}` : ""}`;
         case "Parallel": return `${(st.lanes || []).length} paths at the same time`;
+        case "Serial": return `Next: ${serialExample(st, Number(st.startAt) || 1)}`;
         default: return "";
     }
 }

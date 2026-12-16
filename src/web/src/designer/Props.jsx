@@ -5,6 +5,7 @@ import {
     FIELD_ORDER, FIELD_TYPES, OPS, STEP_TYPES, CHOICE_TYPES, allNames, availableFields, cascadeDefaults,
     condSummary, countByLevel, invertConditions, insertStep, isEmail, isPlaceholder, laneSize, levelChoices,
     newField, newStep, parseTree, placeholderNames, slugKey, slugName, uid, unique,
+    serialExample, restartsBy
 } from "./model";
 import Icon from "./Icon";
 import UserPicker from "../UserPicker";
@@ -1529,6 +1530,47 @@ export function StepProps({ step, index, state, change, connections }) {
                         steps={state.steps} index={index} allowOpposite
                         onChange={(runIf) => patch({ runIf })}
                         help="If the answer is no, this step is skipped and the request moves on. For a real if / else with several steps, use an If / Else step instead." />
+                )}
+                {step.type === "Serial" && (
+                    <>
+                        <div className="dur">
+                            <label style={{ flex: 1 }}><span>Prefix (before the number)</span>
+                                <input className="mono" value={step.prefix || ""} placeholder="TRV-{yyyy}-" maxLength={40}
+                                    onChange={(e) => patch({ prefix: e.target.value })} /></label>
+                            <label style={{ flex: 1 }}><span>Suffix (after the number)</span>
+                                <input className="mono" value={step.suffix || ""} placeholder="/MEAI" maxLength={40}
+                                    onChange={(e) => patch({ suffix: e.target.value })} /></label>
+                        </div>
+                        <div className="dur">
+                            <label style={{ flex: 1 }}><span>Number of digits</span>
+                                <select value={step.digits ?? 5} onChange={(e) => patch({ digits: Number(e.target.value) })}>
+                                    {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => <option key={n} value={n}>{n}</option>)}
+                                </select></label>
+                            <label style={{ flex: 1 }}><span>First number</span>
+                                <input type="number" min={0} value={step.startAt ?? 1} onChange={(e) => patch({ startAt: e.target.value })} /></label>
+                        </div>
+                        <label><span>Name for the number (used as <code>{`{{${(step.serialField || "serial").trim() || "serial"}}}`}</code>)</span>
+                            <input className="mono" value={step.serialField || ""} placeholder="serial"
+                                onChange={(e) => patch({ serialField: e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, "_") })} /></label>
+                        <label className="inline">
+                            <input type="checkbox" checked={!!step.setTitle} onChange={(e) => patch({ setTitle: e.target.checked })} />
+                            Use the number as the title of the request
+                        </label>
+
+                        <div className="hcard">
+                            <b>Preview</b>
+                            <div className="hstep"><span className="hnum">1</span><code>{serialExample(step, Number(step.startAt) || 1)}</code></div>
+                            <div className="hstep"><span className="hnum">2</span><code>{serialExample(step, (Number(step.startAt) || 1) + 1)}</code></div>
+                            <div className="hstep"><span className="hnum">3</span><code>{serialExample(step, (Number(step.startAt) || 1) + 2)}</code></div>
+                        </div>
+                        <p className="muted small" style={{ margin: 0 }}>
+                            {restartsBy(step)
+                                ? `The numbering starts again at ${Number(step.startAt) || 1} ${restartsBy(step)}, because the prefix or suffix contains a date.`
+                                : "The numbering never restarts (there is no date in the prefix or suffix)."}{" "}
+                            Each process has its own series. Date parts you can use: <code>{"{yyyy}"}</code> (2026), <code>{"{yy}"}</code> (26), <code>{"{MM}"}</code> (10), <code>{"{dd}"}</code> (17).
+                            The number is taken when the request reaches this step and never changes after that.
+                        </p>
+                    </>
                 )}
                 <details className="sect">
                     <summary>Advanced</summary>

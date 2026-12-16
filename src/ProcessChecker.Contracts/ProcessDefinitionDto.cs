@@ -12,10 +12,11 @@ public static class StepTypes
     public const string Decision = "Decision";   // if / else with two paths
     public const string End = "End";        // closes the request on this path
     public const string Parallel = "Parallel";   // several paths at the same time
+    public const string Serial = "Serial";   // takes the next number of a running series
 
     // every type must be listed here, otherwise a process using it is rejected on import
     public static readonly string[] All =
-        { Approval, Form, Dispatch, Upload, DataFetch, Notify, Link, Decision, End, Parallel };
+        { Approval, Form, Dispatch, Upload, DataFetch, Notify, Link, Decision, End, Parallel, Serial };
 }
 
 public static class FieldTypes
@@ -115,6 +116,13 @@ public class StepDefinition
     public string? ButtonLabel { get; set; }    // e.g. "Open the request"; empty = no button
     public List<DeptApprovers> ByDepartment { get; set; } = new();   // Approval: approvers chosen by department
     public string? DepartmentField { get; set; }                      // the data field that holds the department
+
+    public string? Prefix { get; set; }         // Serial: text before the number, e.g. TRV-{yyyy}-
+    public string? Suffix { get; set; }         // Serial: text after the number
+    public int? Digits { get; set; }            // Serial: the number is padded with zeros to this length (1 to 12)
+    public long? StartAt { get; set; }          // Serial: the first number (default 1)
+    public string? SerialField { get; set; }    // Serial: the name under which it is saved (default serial)
+    public bool SetTitle { get; set; }          // Serial: use the number as the request title
 }
 
 public class FieldDefinition

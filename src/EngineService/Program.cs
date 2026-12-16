@@ -60,6 +60,7 @@ builder.Services.AddScoped<IStepHandler, LinkHandler>();
 builder.Services.AddScoped<IStepHandler, DecisionHandler>();
 builder.Services.AddScoped<IStepHandler, EndHandler>();
 builder.Services.AddHostedService<EscalationWorker>();
+builder.Services.AddScoped<IStepHandler, SerialHandler>();
 builder.Services.AddScoped<AwayService>();
 builder.Services.AddScoped<TaskMailer>();
 
@@ -716,4 +717,9 @@ static async Task EnsureObjectsAsync(EngineDb db, System.Data.Common.DbConnectio
                  "ACTIVE NUMBER(1) NOT NULL, CREATED_AT TIMESTAMP(7) NOT NULL, CONSTRAINT PC_AWAY_PK PRIMARY KEY (ID))");
     if (!await DbObjects.IndexExistsAsync(conn, "PC_AWAY_EMAIL_UX"))
         await Do($"CREATE UNIQUE INDEX {s}.PC_AWAY_EMAIL_UX ON {s}.PC_AWAY (EMAIL)");
+    if (!await DbObjects.TableExistsAsync(conn, "PC_COUNTERS"))
+        await Do($"CREATE TABLE {s}.PC_COUNTERS (ID RAW(16) NOT NULL, SCOPE_KEY NVARCHAR2(300) NOT NULL, " +
+                 "LAST_VALUE NUMBER(19) NOT NULL, UPDATED_AT TIMESTAMP(7) NOT NULL, CONSTRAINT PC_COUNTERS_PK PRIMARY KEY (ID))");
+    if (!await DbObjects.IndexExistsAsync(conn, "PC_COUNTERS_KEY_UX"))
+        await Do($"CREATE UNIQUE INDEX {s}.PC_COUNTERS_KEY_UX ON {s}.PC_COUNTERS (SCOPE_KEY)");
 }

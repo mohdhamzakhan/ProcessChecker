@@ -39,17 +39,17 @@ export const STEP_TYPES = {
     Decision: { label: "If / Else", icon: "branch", color: "#ea580c", hint: "Two paths: one when a condition is true, one when it is not" },
     End: { label: "End request", icon: "stop", color: "#64748b", hint: "Close the request here, so nothing stays open" },
     Parallel: { label: "Parallel", icon: "parallel", color: "#0ea5e9", hint: "Several paths at the same time. Continues when all are done" },
+    Serial: { label: "Serial number", icon: "hash", color: "#0f766e", hint: "Take the next number of a running series, with a prefix and a suffix" },
 };
 
-export const STEP_ORDER = ["Form", "Upload", "Approval", "Decision", "Parallel", "End", "Dispatch", "Notify", "DataFetch"];
+export const STEP_ORDER = ["Form", "Upload", "Approval", "Decision", "Parallel", "End", "Serial", "Dispatch", "Notify", "DataFetch"];
 
 export const STEP_GROUPS = [
     { label: "Collect", types: ["Form", "Upload"] },
     { label: "Decide", types: ["Approval", "Decision", "Parallel", "End"] },
     { label: "Communicate", types: ["Dispatch", "Notify"] },
-    { label: "Data", types: ["DataFetch"] },
+    { label: "Data", types: ["DataFetch", "Serial"] },
 ];
-
 
 export const CHOICE_TYPES = ["select", "radio", "checklist"];
 
@@ -218,6 +218,7 @@ export function newStep(type, steps) {
         escOn: false, escN: "", escUnit: "days", escAction: "forward", escTo: [], escMessage: "",
         emailStyle: "",
         buttonLabel: "",
+        prefix: type === "Serial" ? "REQ-{yyyy}-" : "", suffix: "", digits: 5, startAt: 1, serialField: "serial", setTitle: false,
     };
     if (type === "Form") st.fields = [newField("text", [])];
     return st;
@@ -448,6 +449,8 @@ export function fromDefinition(def) {
                 deptName && f.type === "select" && f.name.toLowerCase() === deptName ? { ...f, type: "department", options: [] } : f),
             emailStyle: raw.emailStyle || "",
             buttonLabel: raw.buttonLabel || "",
+            prefix: raw.prefix || "", suffix: raw.suffix || "", digits: raw.digits ?? 5, startAt: raw.startAt ?? 1,
+            serialField: raw.serialField || "serial", setTitle: !!raw.setTitle,
         };
     });
     return { ...base, steps, notify: parseNotify(def.notifications), departments: def.departments || [], deptField: def.departmentField || "department" };
@@ -497,6 +500,14 @@ export function toDefinition(s) {
                     ? [{ department: d, approvers: r.skip ? [] : r.approvers, skip: !!r.skip }] : [];
             });
         }
+        if (st.type === "Serial") {
+            extra.prefix = st.prefix || undefined;
+            extra.suffix = st.suffix || undefined;
+            extra.digits = Number(st.digits) || 5;
+            extra.startAt = Number(st.startAt) >= 0 ? Number(st.startAt) : 1;
+            extra.serialField = (st.serialField || "serial").trim();
+            extra.setTitle = st.setTitle ? true : undefined;
+        }
         return { ...out, ...extra };
     });
     def.notifications = buildNotifications(s.notify);
@@ -505,6 +516,18 @@ export function toDefinition(s) {
     if (depts.length) { def.departments = depts; def.departmentField = (s.deptField || "department").trim(); }
     return def;
 }
+
+const pad2 = (n) => String(n).padStart(2, "0");
+export function serialExample(st, number = 17, when = new Date()) {
+    const fill = (t) => (t || "")
+        .replace(/\{yyyy\}/g, String(when.getFullYear())).replace(/\{yy\}/g, String(when.getFullYear()).slice(-2))
+        .replace(/\{MM\}/g, pad2(when.getMonth() + 1)).replace(/\{dd\}/g, pad2(when.getDate()));
+    return fill(st.prefix) + String(number).padStart(Math.min(12, Math.max(1, Number(st.digits) || 5)), "0") + fill(st.suffix);
+}
+export const restartsBy = (st) => {
+    const t = `${st.prefix || ""}${st.suffix || ""}`;
+    return /\{(dd)\}/.test(t) ? "every day" : /\{MM\}/.test(t) ? "every month" : /\{(yyyy|yy)\}/.test(t) ? "every year" : "";
+};
 /** Values collected before step `index`: usable as {{name}} in later steps. */
 export function availableFields(state, index) {
     const seen = new Map();
@@ -527,6 +550,7 @@ export function availableFields(state, index) {
                     .forEach((c) => add(`${f.name}_${c}`, `${f.label}: ${c}`, s.name));
                 return;
             }
+            if (s.type === "Serial") add((s.serialField || "serial").trim(), "Serial number", s.name, "text");
             if (f.type === "daterange") {
                 add(`${f.name}_from`, `${f.label} (from)`, s.name, "date");
                 add(`${f.name}_to`, `${f.label} (to)`, s.name, "date");
@@ -688,6 +712,15 @@ export function stepIssues(st, all, depts = []) {
             else if (!/^https?:\/\/[^/?#{}\s]+(?=[/?#]|$)/i.test(st.url.trim()))
                 out.push("The address must start with http:// or https:// and a fixed server name.");
             break;
+        case "Serial": {
+            const bad = [["prefix", st.prefix], ["suffix", st.suffix]].find(([, v]) =>
+                (v || "").replace(/\{(yyyy|yy|MM|dd)\}/g, "").match(/[{}]/));
+            if (bad) out.push(`The ${bad[0]} has a curly bracket that is not a date part. Use {yyyy}, {yy}, {MM} or {dd}.`);
+            if (!(Number(st.digits) >= 1 && Number(st.digits) <= 12)) out.push("The number of digits must be between 1 and 12.");
+            if (!(Number(st.startAt) >= 0)) out.push("The first number must be 0 or more.");
+            if (!/^[A-Za-z_]\w*$/.test((st.serialField || "serial").trim())) out.push("The name for the number is not valid (letters, digits and _).");
+            break;
+        }
 
         default:
     }

@@ -13,7 +13,7 @@ public class EngineDb : DbContext
     public DbSet<Participant> Participants => Set<Participant>();
     public DbSet<DashboardEntity> Dashboards => Set<DashboardEntity>();
     public DbSet<AwayEntity> Away { get; set; } = null!;
-
+    public DbSet<SerialCounter> Counters => Set<SerialCounter>();
     protected override void OnModelCreating(ModelBuilder b)
     {
         b.HasDefaultSchema(Environment.GetEnvironmentVariable("ORACLE_SCHEMA") ?? "PROCESSCHECKER");
@@ -115,6 +115,15 @@ public class EngineDb : DbContext
             e.Property(x => x.CreatedAt).HasColumnName("CREATED_AT");
             e.Property(x => x.UpdatedAt).HasColumnName("UPDATED_AT");
             e.HasIndex(x => x.OwnerEmail);
+        });
+        b.Entity<SerialCounter>(e =>
+        {
+            e.ToTable("PC_COUNTERS");
+            e.Property(x => x.Id).HasColumnName("ID").ValueGeneratedNever();
+            e.Property(x => x.ScopeKey).HasColumnName("SCOPE_KEY").HasMaxLength(300);
+            e.Property(x => x.LastValue).HasColumnName("LAST_VALUE");
+            e.Property(x => x.UpdatedAt).HasColumnName("UPDATED_AT");
+            e.HasIndex(x => x.ScopeKey).IsUnique();
         });
     }
 }

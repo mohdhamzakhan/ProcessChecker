@@ -306,6 +306,9 @@ public class DefinitionValidator
                         errors.Add($"{p}: an If / Else step needs at least one condition.");
                     else CheckConditions(s.Condition, p, errors);
                     break;
+                case StepTypes.Serial:
+                    CheckSerial(s, p, d, errors);
+                    break;
                 case StepTypes.End:
                     if (s.Outcome is not (null or "Completed" or "Rejected" or "Cancelled"))
                         errors.Add($"{p}: the outcome must be Completed, Rejected or Cancelled.");
@@ -435,5 +438,36 @@ public class DefinitionValidator
             if ((f.Placeholder?.Length ?? 0) > 100) errors.Add($"{p}: the hint of '{f.Name}' is too long (100 characters).");
             if (f.Type == "cascade") CheckCascade(f, p, names, errors);
         }
+    }
+
+    private static readonly Regex SerialToken = new(@"\{([^{}]*)\}", RegexOptions.Compiled);
+
+    private static void CheckSerial(StepDefinition s, string p, ProcessDefinitionDto d, List<string> errors)
+    {
+        foreach (var (text, what) in new[] { (s.Prefix, "prefix"), (s.Suffix, "suffix") })
+        {
+            var v = text ?? "";
+            if (v.Length > 40) errors.Add($"{p}: the {what} is too long (40 characters).");
+            if (v.Any(char.IsControl)) errors.Add($"{p}: the {what} contains a character that is not allowed.");
+            foreach (System.Text.RegularExpressions.Match m in SerialToken.Matches(v))
+                if (m.Groups[1].Value is not ("yyyy" or "yy" or "MM" or "dd"))
+                    errors.Add($"{p}: '{m.Value}' in the {what} is not a date part. Use {{yyyy}}, {{yy}}, {{MM}} or {{dd}}.");
+            if (SerialToken.Replace(v, "").Contains('{') || SerialToken.Replace(v, "").Contains('}'))
+                errors.Add($"{p}: the {what} has an unmatched curly bracket.");
+        }
+        if (s.Digits is < 1 or > 12) errors.Add($"{p}: the number of digits must be between 1 and 12.");
+        if (s.StartAt is < 0 or > 999_999_999_999) errors.Add($"{p}: the first number must be between 0 and 999999999999.");
+
+        var field = string.IsNullOrWhiteSpace(s.SerialField) ? "serial" : s.SerialField.Trim();
+        if (!LevelName.IsMatch(field)) errors.Add($"{p}: the name '{field}' is not valid (letters, digits and _, starting with a letter).");
+        else
+        {
+            var used = d.Steps.SelectMany(x => x.Fields.Select(f => f.Name)).Concat(
+                d.Steps.Where(x => x.Type == StepTypes.Serial && x != s).Select(x => string.IsNullOrWhiteSpace(x.SerialField) ? "serial" : x.SerialField.Trim()));
+            if (used.Contains(field, StringComparer.OrdinalIgnoreCase))
+                errors.Add($"{p}: the name '{field}' is already used by a field or another numbering step.");
+        }
+        if (d.Steps.Count(x => x.Type == StepTypes.Serial && x.SetTitle) > 1)
+            errors.Add($"{p}: only one numbering step can set the request title.");
     }
 }
