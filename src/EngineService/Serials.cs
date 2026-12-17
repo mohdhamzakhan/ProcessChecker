@@ -7,16 +7,28 @@ namespace EngineService;
 /// Hands out the numbers of a running series. Safe when many requests start at the same moment.
 public static class Serials
 {
-    private static readonly Regex Token = new(@"\{(yyyy|yy|MM|dd)\}", RegexOptions.Compiled);
-
-    public static string Fill(string? text, DateTime when) =>
-        Token.Replace(text ?? "", m => m.Groups[1].Value switch
+    private static readonly Regex Token = new(@"\{(yyyy|yy|MM|dd|fy4|fy)\}", RegexOptions.Compiled);
+    /// The financial year of a date: the first and second calendar year it spans.
+    public static (int From, int To) FiscalYear(DateTime when, int startMonth)
+    {
+        startMonth = Math.Clamp(startMonth, 1, 12);
+        var from = when.Month >= startMonth ? when.Year : when.Year - 1;
+        return (from, startMonth == 1 ? from : from + 1);
+    }
+    public static string Fill(string? text, DateTime when, int fiscalStartMonth = 4)
+    {
+        var (a, b) = FiscalYear(when, fiscalStartMonth);
+        string Yy(int y) => (y % 100).ToString("00", CultureInfo.InvariantCulture);
+        return Token.Replace(text ?? "", m => m.Groups[1].Value switch
         {
             "yyyy" => when.ToString("yyyy", CultureInfo.InvariantCulture),
             "yy" => when.ToString("yy", CultureInfo.InvariantCulture),
             "MM" => when.ToString("MM", CultureInfo.InvariantCulture),
-            _ => when.ToString("dd", CultureInfo.InvariantCulture),
+            "dd" => when.ToString("dd", CultureInfo.InvariantCulture),
+            "fy4" => a == b ? a.ToString(CultureInfo.InvariantCulture) : $"{a}-{Yy(b)}",
+            _ => a == b ? Yy(a) : $"{Yy(a)}-{Yy(b)}",                 // fy
         });
+    }
 
     public static string Format(string prefix, string suffix, long value, int digits) =>
         prefix + value.ToString("D" + Math.Clamp(digits, 1, 12), CultureInfo.InvariantCulture) + suffix;

@@ -188,7 +188,30 @@ public class AdService
         { _log.LogWarning("Reading the members of {Group} failed: {Msg}", sam, ex.Message); }
         return list;
     }
-
+    /// The (enabled) members of a group for the "expand" view, nested groups included.
+    public List<DirectoryPerson> GroupMembers(string sam, int max = 200)
+    {
+        var list = new List<DirectoryPerson>();
+        if (!_o.Enabled || !GroupName.IsMatch(sam)) return list;
+        try
+        {
+            using var ctx = Context();
+            using var g = GroupPrincipal.FindByIdentity(ctx, IdentityType.SamAccountName, sam);
+            if (g == null) return list;
+            foreach (var m in g.GetMembers(true))
+                using (m)
+                {
+                    if (m is not UserPrincipal u || u.Enabled == false) continue;
+                    var mail = (u.EmailAddress ?? "").Trim().ToLowerInvariant();
+                    if (mail.Length == 0 || list.Any(x => x.Email == mail)) continue;
+                    list.Add(new DirectoryPerson(mail, u.DisplayName ?? u.Name ?? mail, u.SamAccountName ?? mail));
+                    if (list.Count >= max) break;
+                }
+        }
+        catch (Exception ex) when (ex is PrincipalException or COMException)
+        { _log.LogWarning("Reading the members of {Group} failed: {Msg}", sam, ex.Message); }
+        return list.OrderBy(x => x.Name, StringComparer.OrdinalIgnoreCase).ToList();
+    }
     private SearchResultCollection Find(string filter, string[] props, int max)
     {
         var path = string.IsNullOrWhiteSpace(_o.Container) ? $"LDAP://{_o.Domain}" : $"LDAP://{_o.Domain}/{_o.Container}";

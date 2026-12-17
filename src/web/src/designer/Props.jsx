@@ -5,7 +5,7 @@ import {
     FIELD_ORDER, FIELD_TYPES, OPS, STEP_TYPES, CHOICE_TYPES, allNames, availableFields, cascadeDefaults,
     condSummary, countByLevel, invertConditions, insertStep, isEmail, isPlaceholder, laneSize, levelChoices,
     newField, newStep, parseTree, placeholderNames, slugKey, slugName, uid, unique,
-    serialExample, restartsBy
+    serialExample, restartsBy, MONTHS, fiscalYear
 } from "./model";
 import Icon from "./Icon";
 import UserPicker from "../UserPicker";
@@ -1548,6 +1548,10 @@ export function StepProps({ step, index, state, change, connections }) {
                                 </select></label>
                             <label style={{ flex: 1 }}><span>First number</span>
                                 <input type="number" min={0} value={step.startAt ?? 1} onChange={(e) => patch({ startAt: e.target.value })} /></label>
+                            <label><span>Financial year starts in</span>
+                                <select value={step.fiscalStart ?? 4} onChange={(e) => patch({ fiscalStart: Number(e.target.value) })}>
+                                    {MONTHS.map((m, i) => <option key={m} value={i + 1}>{m}</option>)}
+                                </select></label>
                         </div>
                         <label><span>Name for the number (used as <code>{`{{${(step.serialField || "serial").trim() || "serial"}}}`}</code>)</span>
                             <input className="mono" value={step.serialField || ""} placeholder="serial"
@@ -1567,7 +1571,9 @@ export function StepProps({ step, index, state, change, connections }) {
                             {restartsBy(step)
                                 ? `The numbering starts again at ${Number(step.startAt) || 1} ${restartsBy(step)}, because the prefix or suffix contains a date.`
                                 : "The numbering never restarts (there is no date in the prefix or suffix)."}{" "}
-                            Each process has its own series. Date parts you can use: <code>{"{yyyy}"}</code> (2026), <code>{"{yy}"}</code> (26), <code>{"{MM}"}</code> (10), <code>{"{dd}"}</code> (17).
+                            Date parts you can use: <code>{"{yyyy}"}</code> (2026), <code>{"{yy}"}</code> (26), <code>{"{MM}"}</code> (10), <code>{"{dd}"}</code> (17),
+                            and for the financial year <code>{"{fy}"}</code> ({serialExample({ ...step, prefix: "{fy}", suffix: "", digits: 1 }, 0).slice(0, -1)}) and <code>{"{fy4}"}</code> ({serialExample({ ...step, prefix: "{fy4}", suffix: "", digits: 1 }, 0).slice(0, -1)}).
+                            The financial year now runs from {MONTHS[(Number(step.fiscalStart) || 4) - 1]}: today it is {fiscalYear(new Date(), step.fiscalStart).join("-")}.
                             The number is taken when the request reaches this step and never changes after that.
                         </p>
                     </>

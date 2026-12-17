@@ -392,18 +392,47 @@ app.MapPost("/internal/identities/resolve", async (HttpContext http, ResolveRequ
         var item = (raw ?? "").Trim().ToLowerInvariant();
         if (item.Length == 0) continue;
         if (item.Contains('@') && !item.StartsWith("group:", StringComparison.Ordinal)) { emails.Add(item); continue; }
-
         var found = await cache.GetOrCreateAsync($"ident:{item}", async e =>
         {
             e.AbsoluteExpirationRelativeToNow = TimeSpan.FromMinutes(10);
-            return await Task.Run(() => item.StartsWith("group:", StringComparison.Ordinal)
-                ? ad.GroupMemberEmails(item[6..])
-                : (ad.FindEmail(item) is { } m ? new List<string> { m } : new List<string>()));
+            return await Task.Run(() =>
+            {
+                if (item.StartsWith("group:", StringComparison.Ordinal))
+                {
+                    // "group:sales!a@x.com!b@x.com": the members of the group, without the people who were removed
+                    var parts = item.Split('!');
+                    var removed = new HashSet<string>(parts.Skip(1));
+                    return ad.GroupMemberEmails(parts[0][6..]).Where(x => !removed.Contains(x)).ToList();
+                }
+                return ad.FindEmail(item) is { } m ? new List<string> { m } : new List<string>();
+            });
         });
         emails.AddRange(found ?? new List<string>());
     }
     return Results.Ok(new { emails = emails.Distinct().ToList() });
 });
+app.MapGet("/api/auth/directory/group", async (string? name, AdService ad, IMemoryCache cache, ILogger<Program> log) =>
+{
+    var sam = (name ?? "").Trim();
+    if (!System.Text.RegularExpressions.Regex.IsMatch(sam, @"^[A-Za-z0-9_.\- $]{1,64}$"))
+        return Results.BadRequest(new { error = "That is not a group name." });
+    if (!ad.Enabled) return Results.Ok(new { members = Array.Empty<object>(), warning = "The company directory is switched off." });
+
+    try
+    {
+        var members = await cache.GetOrCreateAsync($"gmembers:{sam.ToLowerInvariant()}", async e =>
+        {
+            e.AbsoluteExpirationRelativeToNow = TimeSpan.FromMinutes(5);
+            return await Task.Run(() => ad.GroupMembers(sam));
+        });
+        return Results.Ok(new { members = (members ?? new()).Select(m => new { email = m.Email, name = m.Name, username = m.Username }) });
+    }
+    catch (Exception ex)
+    {
+        log.LogWarning(ex, "Reading the members of {Group} failed", sam);
+        return Results.Ok(new { members = Array.Empty<object>(), warning = "The members of this group could not be read." });
+    }
+}).RequireAuthorization("authenticated");
 
 app.MapReverseProxy();
 app.Run();

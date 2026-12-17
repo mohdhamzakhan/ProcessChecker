@@ -7,7 +7,8 @@ public record DigestItem(ProcessInstance Inst, StepInstance Step, bool Overdue);
 
 public class TaskMailer
 {
-    private static readonly Regex GroupToken = new(@"^group:[a-z0-9_.\- $]{1,64}$", RegexOptions.Compiled);
+    private static readonly Regex GroupToken = new(
+        @"^group:[a-z0-9_.\- $]{1,64}(![^\s@;,{}!]+@[^\s@;,{}!]+\.[^\s@;,{}!]+){0,200}$", RegexOptions.Compiled);
     private readonly NotificationClient _mail;
     private readonly IdentityResolver _ids;
     private readonly AwayService _away;

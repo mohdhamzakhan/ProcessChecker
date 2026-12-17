@@ -3091,3 +3091,65 @@ form.ff .ff-optitem input[type] {
         grid-template-columns: 1fr !important;
     }
 }
+/* ---- group members in the people picker ---- */
+.chip-group {
+    background: #ecfeff;
+    color: #0e7490;
+}
+
+.gmembers {
+    margin-top: 8px;
+    padding: 10px;
+    background: #fff;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+}
+
+.ghead {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 6px;
+}
+
+    .ghead b {
+        flex: 1;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+.glist {
+    max-height: 240px;
+    overflow: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.gperson {
+    flex-direction: row;
+    align-items: center;
+    gap: 10px;
+    padding: 5px 6px;
+    border-radius: 8px;
+    font-weight: 500;
+    cursor: pointer;
+}
+
+    .gperson:hover {
+        background: #f1f5f9;
+    }
+
+    .gperson.out {
+        opacity: .5;
+    }
+
+        .gperson.out b {
+            text-decoration: line-through;
+        }
+
+    .gperson input {
+        accent-color: var(--primary);
+    }

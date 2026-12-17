@@ -1,6 +1,7 @@
-﻿using System.Text.Json;
-using Microsoft.EntityFrameworkCore;
+﻿using Microsoft.EntityFrameworkCore;
 using ProcessChecker.Contracts;
+using System.Text.Json;
+using static EngineService.Access;
 
 namespace EngineService;
 
@@ -98,7 +99,7 @@ public class WorkflowEngine
             {
                 // the caller's email, user name and groups
                 var who = action.Who ?? new[] { (action.By ?? "").Trim().ToLowerInvariant() };
-                if (!assigned.Any(a => who.Contains(a)))
+                if (!assigned.Any(a => GroupRules.Matches(a, who)))
                     throw new EngineException(403, "This task is assigned to other people.");
             }
         }
@@ -212,7 +213,7 @@ public class WorkflowEngine
             case StepTypes.Approval:
                 {
                     var mine = step.Approvals.Where(a => a.Decision == null && direct.Contains(a.Approver)).ToList();
-                    var viaGroup = step.Approvals.Any(a => a.Decision == null && who.Contains(a.Approver));
+                    var viaGroup = step.Approvals.Any(a => a.Decision == null && GroupRules.Matches(a.Approver, who));
                     if (mine.Count == 0 && !viaGroup)
                         throw new EngineException(403, "This task is not yours to hand over.");
 
@@ -225,7 +226,7 @@ public class WorkflowEngine
             case StepTypes.Upload:
                 {
                     var assigned = TaskMailer.Split(step.Assignees);
-                    if (!assigned.Any(a => who.Contains(a)))
+                    if (!assigned.Any(a => GroupRules.Matches(a, who)))
                         throw new EngineException(403, "This task is not yours to hand over.");
 
                     var next = assigned.Where(a => !direct.Contains(a)).ToList();   // your own entry goes

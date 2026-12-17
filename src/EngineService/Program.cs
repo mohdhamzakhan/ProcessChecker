@@ -5,6 +5,7 @@ using Microsoft.EntityFrameworkCore.Storage;
 using Oracle.ManagedDataAccess.Client;
 using ProcessChecker.Contracts;
 using System.Linq.Expressions;
+using static EngineService.Access;
 
 var builder = WebApplication.CreateBuilder(args);
 builder.Configuration.AddDockerSecrets();
@@ -366,17 +367,31 @@ app.MapGet("/api/tasks", async (HttpContext http, EngineDb db, string? user, Can
     var me = (http.Caller() ?? user)?.Trim().ToLowerInvariant() ?? "";
     var isAdmin = http.IsAdmin();
 
-    var approvals = ids.Count == 0
-        ? new List<TaskItem>()
-        : await db.Approvals.AsNoTracking()
-            .Where(a => a.Decision == null && ids.Contains(a.Approver)
+    // approvals waiting for someone: narrow by the group name (or the person), then apply the "removed people" rule
+    var idHeads = ids.ToList();
+    var approvalRows = ids.Count == 0
+        ? new List<(TaskItem Item, string Approver, string? DecidedBy)>()
+        : (await db.Approvals.AsNoTracking()
+            .Where(a => a.Decision == null
                         && a.Step.Status == StepState.InProgress
                         && a.Step.Instance.Status == InstanceStatus.Running
-                        && !a.Step.Approvals.Any(x => x.DecidedBy == me))
-            .Select(a => new TaskItem(a.Step.InstanceId, a.Step.Instance.Title, a.Step.Instance.ProcessName,
-                a.Step.StepKey, a.Step.StepName, a.Step.StepType, a.Step.StartedAt, null, a.Step.DueAt))
-            .ToListAsync(ct);
-    approvals = approvals.GroupBy(t => (t.InstanceId, t.StepKey)).Select(g => g.First()).ToList();
+                        && (idHeads.Contains(a.Approver) || a.Approver.StartsWith("group:")))
+            .Select(a => new
+            {
+                Item = new TaskItem(a.Step.InstanceId, a.Step.Instance.Title, a.Step.Instance.ProcessName,
+                    a.Step.StepKey, a.Step.StepName, a.Step.StepType, a.Step.StartedAt, null, a.Step.DueAt),
+                a.Approver,
+                Decided = a.Step.Approvals.Any(x => x.DecidedBy == me)
+            })
+            .ToListAsync(ct))
+          .Where(x => !x.Decided)
+          .Select(x => (x.Item, x.Approver, (string?)null))
+          .ToList();
+
+    var approvals = approvalRows
+        .Where(x => GroupRules.Matches(x.Approver, ids))
+        .Select(x => x.Item)
+        .GroupBy(t => (t.InstanceId, t.StepKey)).Select(g => g.First()).ToList();
 
     var waiting = db.Steps.AsNoTracking()
         .Where(s => s.Status == StepState.InProgress
@@ -392,7 +407,8 @@ app.MapGet("/api/tasks", async (HttpContext http, EngineDb db, string? user, Can
                                    && db.Participants.Any(p => p.InstanceId == s.InstanceId
                                                                && p.Role == PartRole.Assignee && ids.Contains(p.Email)))
             .Select(toItem).ToListAsync(ct);
-    var assigned = candidates.Where(t => TaskMailer.Split(t.Assignees).Any(a => ids.Contains(a))).ToList();
+    var assigned = candidates
+        .Where(t => TaskMailer.Split(t.Assignees).Any(a => GroupRules.Matches(a, ids))).ToList();
     var assignedKeys = assigned.Select(t => (t.InstanceId, t.StepKey)).ToHashSet();
 
     var open = await waiting
@@ -401,10 +417,17 @@ app.MapGet("/api/tasks", async (HttpContext http, EngineDb db, string? user, Can
                                                             && p.Email == me && p.Role == PartRole.Starter)))
         .Select(toItem).ToListAsync(ct);
 
+    string Shown(string? stored) =>
+        string.Join(", ", TaskMailer.Split(stored).Select(a =>
+        {
+            var parts = a.Split('!');
+            return parts.Length > 1 ? $"{parts[0]} (without {parts.Length - 1})" : a;
+        }));
+
     var others = isAdmin
         ? (await waiting.Where(s => s.Assignees != null).Select(toItem).ToListAsync(ct))
             .Where(t => !assignedKeys.Contains((t.InstanceId, t.StepKey)))
-            .Select(t => t with { Assignees = string.Join(", ", TaskMailer.Split(t.Assignees)) }).ToList()
+            .Select(t => t with { Assignees = Shown(t.Assignees) }).ToList()
         : new List<TaskItem>();
 
     var observing = ids.Count == 0
@@ -431,7 +454,6 @@ app.MapGet("/api/tasks", async (HttpContext http, EngineDb db, string? user, Can
         others = others.OrderBy(t => t.Since).ToList()
     });
 });
-
 app.MapGet("/api/dashboard", async (HttpContext http, EngineDb db, CancellationToken ct) =>
 {
     var scope = db.Visible(http).AsNoTracking();

@@ -45,6 +45,7 @@ public static class InternalAuth
             return i >= 0 ? v[(i + 1)..] : v;          // CORP\jsmith -> jsmith
         }
 
+        // "group:name!person@x.com" is a group with people removed: the exclusions are checked against the caller below
         var list = (allowed ?? Array.Empty<string>()).Select(Norm).Where(x => x.Length > 0).ToList();
         if (list.Count == 0 || c.IsAdmin()) return true;
 
@@ -52,7 +53,12 @@ public static class InternalAuth
         if (c.Caller() is { } email) ids.Add(email);
         if (c.CallerName() is { } name) ids.Add(name);
         foreach (var g in c.CallerGroups()) ids.Add("group:" + g);
-        return list.Any(ids.Contains);
+        return list.Any(entry =>
+        {
+            var parts = entry.Split('!');
+            if (!ids.Contains(parts[0])) return false;
+            return !parts.Skip(1).Any(ids.Contains);          // someone removed from the group is not allowed in
+        });
     }
 
     public static bool IsAdmin(this HttpContext c) => c.CallerRole() == "Admin";

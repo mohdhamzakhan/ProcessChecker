@@ -1,5 +1,6 @@
 ﻿using Microsoft.EntityFrameworkCore;
 using ProcessChecker.Contracts;
+using static EngineService.Access;
 
 namespace EngineService;
 
@@ -28,17 +29,16 @@ public static class ParticipantRules
         if (!string.IsNullOrWhiteSpace(i.StartedBy) && i.StartedBy.Contains('@'))
             yield return (i.StartedBy.Trim().ToLowerInvariant(), PartRole.Starter);
 
-        foreach (var o in TaskMailer.Split(i.Observers)) yield return (o, PartRole.Observer);
-        foreach (var r in TaskMailer.Split(i.Requester)) yield return (r, PartRole.Requester);
+        foreach (var o in TaskMailer.Split(i.Observers)) yield return (GroupRules.Head(o), PartRole.Observer);
+        foreach (var r in TaskMailer.Split(i.Requester)) yield return (GroupRules.Head(r), PartRole.Requester);
 
         foreach (var s in i.Steps)
         {
-            foreach (var a in TaskMailer.Split(s.Assignees)) yield return (a, PartRole.Assignee);
-            foreach (var a in s.Approvals) yield return (a.Approver, PartRole.Approver);
+            foreach (var a in TaskMailer.Split(s.Assignees)) yield return (GroupRules.Head(a), PartRole.Assignee);
+            foreach (var a in s.Approvals) yield return (GroupRules.Head(a.Approver), PartRole.Approver);
         }
     }
 }
-
 public static class Requesters
 {
     /// "CORP\JSmith " -> "jsmith". Anything with spaces (a display name) is not an identity.
@@ -95,6 +95,16 @@ public static class Access
             p => p.InstanceId == id && ids.Contains(p.Email)
                  && p.Role != PartRole.Observer && p.Role != PartRole.Requester, ct);
     }
-
+    public static class GroupRules
+    {
+        /// Does an entry such as "group:sales!a@x.com!b@x.com" let a person with these identities in?
+        public static bool Matches(string entry, ICollection<string> identities)
+        {
+            var parts = (entry ?? "").Split('!');
+            if (!identities.Contains(parts[0])) return false;
+            return !parts.Skip(1).Any(identities.Contains);
+        }
+        public static string Head(string entry) => (entry ?? "").Split('!')[0];
+    }
 
 }

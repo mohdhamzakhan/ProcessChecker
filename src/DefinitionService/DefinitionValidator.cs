@@ -12,7 +12,7 @@ public class DefinitionValidator
     new(@"^https?://[^/?#{}\s]+(?=[/?#]|$)", RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
     private static readonly Regex AssigneeRegex = new(
-        @"^([^\s@;,{}]+@[^\s@;,{}]+\.[^\s@;,{}]+|\{\{\s*[\w.\-]+\s*\}\}|group:[A-Za-z0-9_.\- $]{1,64})$",
+        @"^([^\s@;,{}!]+@[^\s@;,{}!]+\.[^\s@;,{}!]+|\{\{\s*[\w.\-]+\s*\}\}|group:[A-Za-z0-9_.\- $]{1,64}(![^\s@;,{}!]+@[^\s@;,{}!]+\.[^\s@;,{}!]+){0,200})$",
         RegexOptions.Compiled);
 
     private static readonly Regex LinkUrlStart =
@@ -323,8 +323,8 @@ public class DefinitionValidator
 
     private static readonly Regex LevelName = new(@"^[A-Za-z_][A-Za-z0-9_]{0,59}$", RegexOptions.Compiled);
     private static readonly Regex StarterRegex = new(
-    @"^([^\s@;,{}]+@[^\s@;,{}]+\.[^\s@;,{}]+|group:[A-Za-z0-9_.\- $]{1,64}|[A-Za-z0-9_.\-\\]{1,100})$",
-    RegexOptions.Compiled);
+        @"^([^\s@;,{}!]+@[^\s@;,{}!]+\.[^\s@;,{}!]+|group:[A-Za-z0-9_.\- $]{1,64}(![^\s@;,{}!]+@[^\s@;,{}!]+\.[^\s@;,{}!]+){0,200}|[A-Za-z0-9_.\-\\]{1,100})$",
+        RegexOptions.Compiled);
     private static void CheckCascade(FieldDefinition f, string p, HashSet<string> names, List<string> errors)
     {
         if (f.Levels.Count is < 2 or > 5)
@@ -450,14 +450,14 @@ public class DefinitionValidator
             if (v.Length > 40) errors.Add($"{p}: the {what} is too long (40 characters).");
             if (v.Any(char.IsControl)) errors.Add($"{p}: the {what} contains a character that is not allowed.");
             foreach (System.Text.RegularExpressions.Match m in SerialToken.Matches(v))
-                if (m.Groups[1].Value is not ("yyyy" or "yy" or "MM" or "dd"))
-                    errors.Add($"{p}: '{m.Value}' in the {what} is not a date part. Use {{yyyy}}, {{yy}}, {{MM}} or {{dd}}.");
+                if (m.Groups[1].Value is not ("yyyy" or "yy" or "MM" or "dd" or "fy" or "fy4"))
+                    errors.Add($"{p}: '{m.Value}' in the {what} is not a date part. Use {{yyyy}}, {{yy}}, {{MM}}, {{dd}}, {{fy}} or {{fy4}}.");
             if (SerialToken.Replace(v, "").Contains('{') || SerialToken.Replace(v, "").Contains('}'))
                 errors.Add($"{p}: the {what} has an unmatched curly bracket.");
         }
         if (s.Digits is < 1 or > 12) errors.Add($"{p}: the number of digits must be between 1 and 12.");
         if (s.StartAt is < 0 or > 999_999_999_999) errors.Add($"{p}: the first number must be between 0 and 999999999999.");
-
+        if (s.FiscalStartMonth is < 1 or > 12) errors.Add($"{p}: the financial year must start in a month from 1 to 12.");
         var field = string.IsNullOrWhiteSpace(s.SerialField) ? "serial" : s.SerialField.Trim();
         if (!LevelName.IsMatch(field)) errors.Add($"{p}: the name '{field}' is not valid (letters, digits and _, starting with a letter).");
         else

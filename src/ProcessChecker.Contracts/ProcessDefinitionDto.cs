@@ -123,6 +123,7 @@ public class StepDefinition
     public long? StartAt { get; set; }          // Serial: the first number (default 1)
     public string? SerialField { get; set; }    // Serial: the name under which it is saved (default serial)
     public bool SetTitle { get; set; }          // Serial: use the number as the request title
+    public int? FiscalStartMonth { get; set; }   // Serial: month the financial year starts in, 1 to 12 (default 4)
 }
 
 public class FieldDefinition

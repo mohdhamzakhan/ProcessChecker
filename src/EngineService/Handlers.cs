@@ -5,6 +5,7 @@ using System.Net;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using static EngineService.Access;
 
 namespace EngineService;
 
@@ -139,9 +140,9 @@ public class ApprovalHandler : IStepHandler
             throw new EngineException(409, "You have already decided on this step.");
 
         var row = ctx.Step.Approvals.FirstOrDefault(x => x.Decision == null && x.Approver == by)
-                  ?? ctx.Step.Approvals.FirstOrDefault(x => x.Decision == null && who.Contains(x.Approver));
+          ?? ctx.Step.Approvals.FirstOrDefault(x => x.Decision == null && GroupRules.Matches(x.Approver, who));
         if (row == null)
-            throw ctx.Step.Approvals.Any(x => who.Contains(x.Approver))
+            throw ctx.Step.Approvals.Any(x => GroupRules.Matches(x.Approver, who))
                 ? new EngineException(409, "This approval has already been given or handed over.")
                 : new EngineException(403, "You are not an approver for this step.");
 
@@ -727,7 +728,8 @@ public class ParallelHandler : IStepHandler
 public class SerialHandler : IStepHandler
 {
     private readonly DbContextOptions<EngineDb> _db;
-    public SerialHandler(DbContextOptions<EngineDb> db) => _db = db;
+    private readonly IConfiguration _cfg;
+    public SerialHandler(DbContextOptions<EngineDb> db, IConfiguration cfg) { _db = db; _cfg = cfg; }
 
     public string Type => StepTypes.Serial;
 
@@ -740,9 +742,11 @@ public class SerialHandler : IStepHandler
         var existing = ctx.Data.GetString(field);
         if (!string.IsNullOrEmpty(existing)) return StepResult.Done(new { serial = existing, reused = true });
 
-        var now = DateTime.Now;
-        var prefix = Serials.Fill(d.Prefix, now);
-        var suffix = Serials.Fill(d.Suffix, now);
+        // the dates are worked out in the server's time zone, so the year changes at local midnight
+        var now = DisplayClock.Now(_cfg);
+        var fiscal = d.FiscalStartMonth ?? 4;
+        var prefix = Serials.Fill(d.Prefix, now, fiscal);
+        var suffix = Serials.Fill(d.Suffix, now, fiscal);
         var digits = d.Digits ?? 5;
         var first = d.StartAt ?? 1;
 

@@ -218,6 +218,7 @@ export function newStep(type, steps) {
         escOn: false, escN: "", escUnit: "days", escAction: "forward", escTo: [], escMessage: "",
         emailStyle: "",
         buttonLabel: "",
+        fiscalStart: 4,
         prefix: type === "Serial" ? "REQ-{yyyy}-" : "", suffix: "", digits: 5, startAt: 1, serialField: "serial", setTitle: false,
     };
     if (type === "Form") st.fields = [newField("text", [])];
@@ -238,7 +239,7 @@ export const blankState = () => ({
     requesters: [],
     notify: emptyNotify(),
 });
-export const isGroup = (t) => /^group:[A-Za-z0-9_.\- $]{1,64}$/.test(t);
+export const isGroup = (t) => /^group:[A-Za-z0-9_.\- $]{1,64}(![^\s@;,{}!]+@[^\s@;,{}!]+\.[^\s@;,{}!]+){0,200}$/.test(t);
 export const isIdentity = (t) => isEmail(t) || isPlaceholder(t) || isGroup(t);
 
 export const toHours = (n, unit) => {
@@ -451,6 +452,7 @@ export function fromDefinition(def) {
             buttonLabel: raw.buttonLabel || "",
             prefix: raw.prefix || "", suffix: raw.suffix || "", digits: raw.digits ?? 5, startAt: raw.startAt ?? 1,
             serialField: raw.serialField || "serial", setTitle: !!raw.setTitle,
+            fiscalStart: raw.fiscalStartMonth ?? 4,
         };
     });
     return { ...base, steps, notify: parseNotify(def.notifications), departments: def.departments || [], deptField: def.departmentField || "department" };
@@ -507,6 +509,7 @@ export function toDefinition(s) {
             extra.startAt = Number(st.startAt) >= 0 ? Number(st.startAt) : 1;
             extra.serialField = (st.serialField || "serial").trim();
             extra.setTitle = st.setTitle ? true : undefined;
+            extra.fiscalStartMonth = Number(st.fiscalStart) || 4;
         }
         return { ...out, ...extra };
     });
@@ -518,16 +521,31 @@ export function toDefinition(s) {
 }
 
 const pad2 = (n) => String(n).padStart(2, "0");
+
+export function fiscalYear(when, startMonth) {
+    const sm = Math.min(12, Math.max(1, Number(startMonth) || 4));
+    const from = when.getMonth() + 1 >= sm ? when.getFullYear() : when.getFullYear() - 1;
+    return [from, sm === 1 ? from : from + 1];
+}
+
 export function serialExample(st, number = 17, when = new Date()) {
+    const [a, b] = fiscalYear(when, st.fiscalStart);
+    const two = (y) => pad2(y % 100);
     const fill = (t) => (t || "")
         .replace(/\{yyyy\}/g, String(when.getFullYear())).replace(/\{yy\}/g, String(when.getFullYear()).slice(-2))
-        .replace(/\{MM\}/g, pad2(when.getMonth() + 1)).replace(/\{dd\}/g, pad2(when.getDate()));
+        .replace(/\{MM\}/g, pad2(when.getMonth() + 1)).replace(/\{dd\}/g, pad2(when.getDate()))
+        .replace(/\{fy4\}/g, a === b ? String(a) : `${a}-${two(b)}`)
+        .replace(/\{fy\}/g, a === b ? two(a) : `${two(a)}-${two(b)}`);
     return fill(st.prefix) + String(number).padStart(Math.min(12, Math.max(1, Number(st.digits) || 5)), "0") + fill(st.suffix);
 }
+
 export const restartsBy = (st) => {
     const t = `${st.prefix || ""}${st.suffix || ""}`;
-    return /\{(dd)\}/.test(t) ? "every day" : /\{MM\}/.test(t) ? "every month" : /\{(yyyy|yy)\}/.test(t) ? "every year" : "";
+    return /\{dd\}/.test(t) ? "every day" : /\{MM\}/.test(t) ? "every month"
+        : /\{fy4?\}/.test(t) ? "every financial year" : /\{(yyyy|yy)\}/.test(t) ? "every year" : "";
 };
+
+export const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 /** Values collected before step `index`: usable as {{name}} in later steps. */
 export function availableFields(state, index) {
     const seen = new Map();
@@ -563,7 +581,7 @@ export function availableFields(state, index) {
 }
 
 // ---------------------------------------------------------------- validation
-const EMAIL = /^[^\s@;,{}]+@[^\s@;,{}]+\.[^\s@;,{}]+$/;
+const EMAIL = /^[^\s@;,{}!]+@[^\s@;,{}!]+\.[^\s@;,{}!]+$/;
 const PLACE = /^\{\{\s*[\w.\-]+\s*\}\}$/;
 const KEY = /^[a-z0-9-]+$/;
 const SCHEMA = /^[A-Za-z][A-Za-z0-9_$#]{0,127}$/;
@@ -714,8 +732,8 @@ export function stepIssues(st, all, depts = []) {
             break;
         case "Serial": {
             const bad = [["prefix", st.prefix], ["suffix", st.suffix]].find(([, v]) =>
-                (v || "").replace(/\{(yyyy|yy|MM|dd)\}/g, "").match(/[{}]/));
-            if (bad) out.push(`The ${bad[0]} has a curly bracket that is not a date part. Use {yyyy}, {yy}, {MM} or {dd}.`);
+                (v || "").replace(/\{(yyyy|yy|MM|dd|fy4|fy)\}/g, "").match(/[{}]/));
+            if (bad) out.push(`The ${bad[0]} has a curly bracket that is not a date part. Use {yyyy}, {yy}, {MM}, {dd}, {fy} or {fy4}.`);
             if (!(Number(st.digits) >= 1 && Number(st.digits) <= 12)) out.push("The number of digits must be between 1 and 12.");
             if (!(Number(st.startAt) >= 0)) out.push("The first number must be 0 or more.");
             if (!/^[A-Za-z_]\w*$/.test((st.serialField || "serial").trim())) out.push("The name for the number is not valid (letters, digits and _).");
