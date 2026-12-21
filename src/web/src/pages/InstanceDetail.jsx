@@ -199,7 +199,7 @@ function StepAction({ detail, step, user, ids, isAdmin, isStarter, canWork, onDo
                         {mineAssigned && <div style={{ margin: "8px 0" }}><HandOver detail={detail} step={step} onDone={onDone} /></div>}
                         <ErrorBox error={error} />
                         <DynamicForm fields={step.fields || []} allowUpload={step.allowUpload} busy={busy} context={detail.data}
-                            lookupBase={`${base}/lookup`} treeBase={`${base}/tree`}
+                            lookupBase={`${base}/lookup`} treeBase={`${base}/tree`} instanceId={id} stepKey={step.key}
                             onSubmit={(values, f) =>
                                 run(async () => api.post(`${base}/submit`, { values, files: await withFile(f) }))} />
                     </>

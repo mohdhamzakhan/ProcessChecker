@@ -180,7 +180,30 @@ public class FormHandler : IStepHandler
 
     public string Type => StepTypes.Form;
 
+    private static readonly string[] StandardTypes = { ".pdf", ".png", ".jpg", ".jpeg", ".doc", ".docx", ".xls", ".xlsx", ".csv", ".txt" };
 
+    private static List<FileRef> GetFiles(Dictionary<string, JsonElement> v, string key)
+    {
+        var list = new List<FileRef>();
+        if (!v.TryGetValue(key, out var el) || el.ValueKind != JsonValueKind.Array) return list;
+        foreach (var x in el.EnumerateArray())
+        {
+            if (x.ValueKind != JsonValueKind.Object) continue;
+            var id = x.TryGetProperty("fileId", out var a) ? a.GetString() : null;
+            var name = x.TryGetProperty("fileName", out var b) ? b.GetString() : null;
+            if (!string.IsNullOrWhiteSpace(id)) list.Add(new FileRef(id!.Trim(), name?.Trim()));
+        }
+        return list;
+    }
+
+    private static bool Allowed(FieldDefinition f, string? fileName)
+    {
+        var ext = Path.GetExtension(fileName ?? "").ToLowerInvariant();
+        var accepted = (f.Accept ?? "").Split(new[] { ',', ';', ' ' }, StringSplitOptions.RemoveEmptyEntries)
+            .Select(t => t.Trim().ToLowerInvariant()).ToList();
+        if (accepted.Count == 0) accepted = StandardTypes.ToList();
+        return ext.Length > 0 && accepted.Contains(ext);
+    }
     public Task<StepResult> StartAsync(StepContext ctx, CancellationToken ct) =>
         _tasks.StartAssignedAsync(ctx, ct);
 
@@ -229,6 +252,7 @@ public class FormHandler : IStepHandler
         // what the show/hide rules see: everything collected so far, plus what is being submitted
         var scope = DataBag.FromJson(ctx.Data.ToJson());
         var hiddenNames = new List<string>();
+        var formFiles = new List<FileRef>();
         var sectionHidden = false;
 
         void Put(string key, object? value) { clean[key] = value; scope.Set(key, value); }
@@ -250,6 +274,7 @@ public class FormHandler : IStepHandler
                 switch (f.Type)
                 {
                     case "calc": break;                 // saved as blank below
+                    case "file": Put(f.Name, ""); break;
                     case "cascade":
                         foreach (var lv in f.Levels) Put(lv.Name, "");
                         Put(f.Name, "");
@@ -289,6 +314,27 @@ public class FormHandler : IStepHandler
                 continue;
             }
 
+            if (f.Type == "file")
+            {
+                var files = GetFiles(values, f.Name);
+                var max = Math.Clamp(f.MaxFiles ?? 1, 1, 10);
+
+                if (files.Count == 0 && f.Required) { errors.Add($"{label}: upload a file."); continue; }
+                if (files.Count > max) { errors.Add($"{label}: at most {max} file{(max == 1 ? "" : "s")} can be added."); continue; }
+                if (files.Any(x => !Guid.TryParse(x.FileId, out _))) { errors.Add($"{label}: a file was not uploaded correctly."); continue; }
+                var bad = files.FirstOrDefault(x => !Allowed(f, x.FileName));
+                if (bad != null)
+                {
+                    errors.Add($"{label}: '{bad.FileName}' is not an allowed file type.");
+                    continue;
+                }
+
+                formFiles.AddRange(files);                            // they are shown as files of this step, and attached to emails
+                Put(f.Name, string.Join(", ", files.Select(x => x.FileName ?? x.FileId)));
+                Put(f.Name + "_files", files.Count);
+                continue;
+            }
+
             if (f.Type == "checklist")
             {
                 var picked = new List<string>();
@@ -302,6 +348,7 @@ public class FormHandler : IStepHandler
                 Put(f.Name, string.Join(", ", picked));
                 continue;
             }
+
             if (f.Type == "cascade")
             {
                 // the choices: typed in the process, or read from the database right now
@@ -459,7 +506,8 @@ public class FormHandler : IStepHandler
         }
         ctx.Step.ActionBy = a.By;
 
-        return StepResult.Done(new { values = clean, files = a.Files, hidden = hiddenNames });
+        var allFiles = (a.Files ?? new List<FileRef>()).Concat(formFiles).ToList();
+        return StepResult.Done(new { values = clean, files = allFiles, hidden = hiddenNames });
     }
 }
 

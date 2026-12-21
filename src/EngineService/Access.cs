@@ -95,16 +95,5 @@ public static class Access
             p => p.InstanceId == id && ids.Contains(p.Email)
                  && p.Role != PartRole.Observer && p.Role != PartRole.Requester, ct);
     }
-    public static class GroupRules
-    {
-        /// Does an entry such as "group:sales!a@x.com!b@x.com" let a person with these identities in?
-        public static bool Matches(string entry, ICollection<string> identities)
-        {
-            var parts = (entry ?? "").Split('!');
-            if (!identities.Contains(parts[0])) return false;
-            return !parts.Skip(1).Any(identities.Contains);
-        }
-        public static string Head(string entry) => (entry ?? "").Split('!')[0];
-    }
 
 }

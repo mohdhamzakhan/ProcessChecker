@@ -1,7 +1,7 @@
 ﻿import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { evaluate, numberFrom, roundHalfUp } from "./calc";
 import { Link } from "react-router-dom";
-import { api, downloadFile } from "./api";
+import { api, downloadFile, uploadDocument } from "./api";
 import Icon from "./designer/Icon";
 import Viewer from "./Viewer";
 import { spanOf } from "./formlayout";
@@ -123,6 +123,7 @@ const decimalsOf = (f) => {
 const fmtNum = (v, dec) => v.toLocaleString(undefined, { minimumFractionDigits: dec, maximumFractionDigits: dec });
 
 const filled = (f, v) => {
+    if (f.type === "file") return (v[f.name] || []).length > 0;
     if (f.type === "cascade") { const r = cascadePath(f, v); return r.complete && r.picked.length > 0; }
     if (f.type === "daterange") return !!v[`${f.name}_from`] && !!v[`${f.name}_to`];
     if (f.type === "checkbox") return !!v[f.name];
@@ -143,7 +144,13 @@ function cascadePath(f, v) {
     }
     return { picked, complete: true };
 }
-
+const ALL_TYPES = [".pdf", ".png", ".jpg", ".jpeg", ".doc", ".docx", ".xls", ".xlsx", ".csv", ".txt"];
+const typesOf = (f) => {
+    const t = (f.accept || "").split(/[,;\s]+/).map((x) => x.trim().toLowerCase()).filter(Boolean);
+    return t.length ? t : ALL_TYPES;
+};
+const extOf = (name) => { const i = String(name || "").lastIndexOf("."); return i < 0 ? "" : String(name).slice(i).toLowerCase(); };
+const sizeLabel = (n) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
 function validateForm(fields, v, hidden) {
     const e = {};
     fields.forEach((f) => {
@@ -153,6 +160,10 @@ function validateForm(fields, v, hidden) {
                 const r = cascadePath(f, v);
                 if (!r.complete) e[f.name] = `Choose ${r.next.label || r.next.name}.`;
             }
+            return;
+        }
+        if (f.type === "file") {
+            if (f.required && !(v[f.name] || []).length) e[f.name] = "Upload a file.";
             return;
         }
         if (f.type === "daterange") {
@@ -248,7 +259,7 @@ function LookupSelect({ f, parents, parentLabels, lookupBase, preview, selectPro
 }
 
 /** The form people fill in. `preview` = the designer's try-it version (no submit). `context` = values of earlier steps. */
-export function DynamicForm({ fields: baseFields, allowUpload, onSubmit, busy, submitLabel = "Submit", preview = false, context, lookupBase, treeBase }) {
+export function DynamicForm({ fields: baseFields, allowUpload, onSubmit, busy, submitLabel = "Submit", preview = false, context, lookupBase, treeBase, instanceId, stepKey }) {
     const uid = useId();
     const formRef = useRef(null);
 
@@ -276,6 +287,7 @@ export function DynamicForm({ fields: baseFields, allowUpload, onSubmit, busy, s
             if (f.type === "daterange") { v[`${f.name}_from`] = ""; v[`${f.name}_to`] = ""; }
             else if (f.type === "checklist") v[f.name] = [];
             else if (f.type === "cascade") (f.levels || []).forEach((l) => { v[l.name] = ""; });
+            else if (f.type === "file") v[f.name] = [];
             else v[f.name] = f.type === "checkbox" ? false : "";
         });
         return v;
@@ -319,6 +331,42 @@ export function DynamicForm({ fields: baseFields, allowUpload, onSubmit, busy, s
     const fid = (n) => `${uid}-${n}`;
     const clearError = (name) => setErrors((e) => (e[name] ? { ...e, [name]: undefined } : e));
     const set = (name, val) => { setValues((s) => ({ ...s, [name]: val })); clearError(name); };
+    const [uploading, setUploading] = useState({});              // per field: true while a file is being sent
+    const [fileDrag, setFileDrag] = useState("");
+
+    const addFiles = async (f, list) => {
+        const limit = Math.max(1, Math.min(10, f.maxFiles || 1));
+        const sizeLimit = (f.maxSizeMb || 20) * 1048576;
+        const have = values[f.name] || [];
+        const incoming = Array.from(list || []);
+        if (!incoming.length) return;
+
+        const problems = [];
+        const ok = [];
+        for (const file of incoming) {
+            if (!typesOf(f).includes(extOf(file.name))) problems.push(`${file.name}: this type is not allowed (${typesOf(f).join(", ")}).`);
+            else if (file.size > sizeLimit) problems.push(`${file.name}: larger than ${f.maxSizeMb || 20} MB.`);
+            else if (have.length + ok.length >= limit) problems.push(`${file.name}: at most ${limit} file${limit === 1 ? "" : "s"} can be added.`);
+            else ok.push(file);
+        }
+        if (problems.length) setErrors((e) => ({ ...e, [f.name]: problems[0] })); else clearError(f.name);
+        if (!ok.length) return;
+
+        setUploading((u) => ({ ...u, [f.name]: true }));
+        try {
+            const done = [];
+            for (const file of ok) {
+                const r = await uploadDocument(file, instanceId ? { instanceId, stepKey } : {});
+                done.push({ fileId: r.fileId, fileName: r.fileName, size: file.size });
+            }
+            setValues((s) => ({ ...s, [f.name]: [...(s[f.name] || []), ...done] }));
+        } catch (e) {
+            setErrors((x) => ({ ...x, [f.name]: e.message || "The upload failed. Try again." }));
+        } finally {
+            setUploading((u) => ({ ...u, [f.name]: false }));
+        }
+    };
+    const removeFile = (f, id) => setValues((s) => ({ ...s, [f.name]: (s[f.name] || []).filter((x) => x.fileId !== id) }));
     const setLevel = (f, i, val) => {
         setValues((s) => {
             const next = { ...s, [f.levels[i].name]: val };
@@ -438,6 +486,49 @@ export function DynamicForm({ fields: baseFields, allowUpload, onSubmit, busy, s
                     </div>
                     {T?.error && <div className="ff-err">{T.error}</div>}
                     {T?.truncated && <div className="ff-help">Only the first 5000 rows of the list are used.</div>}
+                    {foot(f)}
+                </>
+            ));
+        }
+        if (f.type === "file") {
+            const list = values[f.name] || [];
+            const limit = Math.max(1, Math.min(10, f.maxFiles || 1));
+            const busyUp = !!uploading[f.name];
+            const full = list.length >= limit;
+            return wrap(f, (
+                <>
+                    {plainHead(f)}
+                    {list.length > 0 && (
+                        <div className="ff-files">
+                            {list.map((x) => (
+                                <div key={x.fileId} className="ff-file">
+                                    <Icon name="form" size={16} />
+                                    <span className="fname" title={x.fileName}>{x.fileName}</span>
+                                    {x.size ? <small className="muted">{sizeLabel(x.size)}</small> : null}
+                                    {!preview && <button type="button" className="link" onClick={() => removeFile(f, x.fileId)}>Remove</button>}
+                                </div>
+                            ))}
+                        </div>
+                    )}
+                    {!full && (
+                        <label className={`ff-drop${fileDrag === f.name ? " over" : ""}`}
+                            onDragOver={(e) => { e.preventDefault(); setFileDrag(f.name); }}
+                            onDragLeave={() => setFileDrag("")}
+                            onDrop={(e) => { e.preventDefault(); setFileDrag(""); if (!preview && !busyUp) addFiles(f, e.dataTransfer.files); }}>
+                            <input type="file" hidden multiple={limit > 1} disabled={preview || busyUp}
+                                accept={typesOf(f).join(",")}
+                                onChange={(e) => { const fl = e.target.files; e.target.value = ""; addFiles(f, fl); }} />
+                            {busyUp
+                                ? <span>Uploading…</span>
+                                : (
+                                    <>
+                                        <Icon name="upload" size={20} />
+                                        <span>{preview ? "People upload their file here" : <>Drag a file here, or <u>choose {limit > 1 ? "files" : "one"}</u></>}</span>
+                                        <small>{typesOf(f).join(" ")} · up to {f.maxSizeMb || 20} MB{limit > 1 ? ` · up to ${limit} files` : ""}</small>
+                                    </>
+                                )}
+                        </label>
+                    )}
                     {foot(f)}
                 </>
             ));
@@ -627,6 +718,10 @@ function answerText(f, v) {
             const parts = (f.levels || []).map((l) => v[l.name]).filter(Boolean);
             return parts.length ? parts.join(" › ") : "–";
         }
+        case "file": {
+            const x = v[f.name];
+            return x === undefined || x === null || x === "" ? "–" : String(x);
+        }
         default: {
             const x = v[f.name];
             return x === undefined || x === null || x === "" ? "–" : String(x);
@@ -665,7 +760,13 @@ export function Answers({ steps }) {
                                 ) : (
                                     <div key={f.name} className={`a${spanOf(f.type === "textarea" ? "full" : f.width)}`}>
                                         <dt>{f.label || f.name}</dt>
-                                        <dd>{answerText(f, s.output.values)}</dd>
+                                            <dd>
+                                                {f.type === "file"
+                                                    ? (s.output.files || []).filter((x) => String(s.output.values[f.name] || "").split(", ").includes(x.fileName)).length
+                                                        ? <FileLinks files={(s.output.files || []).filter((x) => String(s.output.values[f.name] || "").split(", ").includes(x.fileName))} />
+                                                        : "–"
+                                                    : answerText(f, s.output.values)}
+                                            </dd>
                                     </div>
                                 ))}
                         </dl>

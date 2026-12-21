@@ -22,8 +22,8 @@ public static class StepTypes
 public static class FieldTypes
 {
     public static readonly string[] All =
-        { "text", "textarea", "number", "calc", "date", "daterange", "time",
-          "select", "lookup", "cascade", "radio", "checklist", "checkbox", "heading" };
+    { "text", "textarea", "number", "calc", "date", "daterange", "time",
+          "select", "lookup", "cascade", "radio", "checklist", "checkbox", "file", "heading" };
 }
 public class LevelDefinition
 {
@@ -147,6 +147,9 @@ public class FieldDefinition
     public List<TreeNode> Tree { get; set; } = new();            // cascade: the choices
     public TreeSourceDefinition? TreeSource { get; set; }   // cascade: choices come from a database instead of being typed
     public bool RemoteTree { get; set; }                    // output only: the browser must fetch the choices from the server
+    public string? Accept { get; set; }       // file: allowed types, e.g. ".pdf,.jpg" (empty = the standard list)
+    public int? MaxFiles { get; set; }        // file: how many files (1 to 10, default 1)
+    public int? MaxSizeMb { get; set; }       // file: size limit per file (1 to 50, default 20)
 
 }
 

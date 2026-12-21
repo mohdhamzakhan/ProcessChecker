@@ -20,7 +20,17 @@ public class DefinitionValidator
     private static readonly string[] CondOps =
      { "eq", "ne", "gt", "gte", "lt", "lte", "contains", "notcontains", "in", "notin", "empty", "notempty", "has", "nothas" };
     private static readonly Regex CondField = new(@"^[\w.\-]+$", RegexOptions.Compiled);
+    private static readonly string[] FileTypes =
+    { ".pdf", ".png", ".jpg", ".jpeg", ".doc", ".docx", ".xls", ".xlsx", ".csv", ".txt" };
 
+    private static void CheckFile(FieldDefinition f, string p, List<string> errors)
+    {
+        if (f.MaxFiles is < 1 or > 10) errors.Add($"{p}: the number of files of '{f.Name}' must be between 1 and 10.");
+        if (f.MaxSizeMb is < 1 or > 50) errors.Add($"{p}: the size limit of '{f.Name}' must be between 1 and 50 MB.");
+        foreach (var t in (f.Accept ?? "").Split(new[] { ',', ';', ' ' }, StringSplitOptions.RemoveEmptyEntries))
+            if (!FileTypes.Contains(t.Trim().ToLowerInvariant()))
+                errors.Add($"{p}: '{t}' is not an allowed file type for '{f.Name}'. Allowed: {string.Join(" ", FileTypes)}.");
+    }
 
     private static void CheckConditions(RunIfDefinition? r, string p, List<string> errors)
     {
@@ -437,6 +447,7 @@ public class DefinitionValidator
             if ((f.Help?.Length ?? 0) > 300) errors.Add($"{p}: the help text of '{f.Name}' is too long (300 characters).");
             if ((f.Placeholder?.Length ?? 0) > 100) errors.Add($"{p}: the hint of '{f.Name}' is too long (100 characters).");
             if (f.Type == "cascade") CheckCascade(f, p, names, errors);
+            if (f.Type == "file") CheckFile(f, p, errors);
         }
     }
 

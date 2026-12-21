@@ -67,11 +67,12 @@ export const FIELD_TYPES = {
     checklist: { label: "Checkbox list", icon: "listcheck" },
     department: { label: "Department", icon: "users" },
     checkbox: { label: "Checkbox", icon: "checksq" },
+    file: { label: "File upload", icon: "upload" },
     heading: { label: "Section title", icon: "menu" },
     lookup: { label: "List from database", icon: "database" },
 };
 export const FIELD_ORDER = ["text", "textarea", "number", "calc", "date", "daterange", "time",
-    "select","cascade", "lookup", "radio", "checklist", "department", "checkbox", "heading"];
+    "select", "cascade", "lookup", "radio", "checklist", "department", "checkbox", "file", "heading"];
 export const slugKey = (s) =>
     (s || "").toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60);
 
@@ -195,6 +196,7 @@ export function newField(type, fields = []) {
         showIf: { match: "all", conditions: [] },
         ...(type === "cascade" ? cascadeDefaults(fields) : { levels: [], treeText: "" }),
         lookup: { connection: "", schema: "", query: "", valueColumn: "", labelColumn: "", columns: "" },
+        accept: "", maxFiles: 1, maxSizeMb: 20,
     };
 }
 
@@ -287,6 +289,7 @@ function fromDefinitionBase(def) {
             requesters: def.requesters || [],
             outcome: s.outcome || "Completed", reason: s.reason || "",
             requireAll: !!s.requireAll,
+            
             runIf: s.runIf
                 ? {
                     match: s.runIf.match || "all",
@@ -310,6 +313,7 @@ function fromDefinitionBase(def) {
                 treeText: treeToText(f.tree || []),
                 sourceKind: f.treeSource ? "db" : "typed",
                 src: { connection: f.treeSource?.connection || "", schema: f.treeSource?.schema || "", query: f.treeSource?.query || "" },
+                accept: f.accept || "", maxFiles: f.maxFiles ?? 1, maxSizeMb: f.maxSizeMb ?? 20,
             })),
         })),
         links: (def.links || []).map((l) => ({ uid: uid(), label: l.label || "", url: l.url || "" })),
@@ -359,6 +363,9 @@ function toDefinitionBase(s) {
                             decimals: calc ? Number(f.decimals ?? 2) : undefined,
                             prefix: calc ? f.prefix?.trim() || undefined : undefined,
                             suffix: calc ? f.suffix?.trim() || undefined : undefined,
+                            accept: f.type === "file" && f.accept ? f.accept : undefined,
+                            maxFiles: f.type === "file" ? Number(f.maxFiles) || 1 : undefined,
+                            maxSizeMb: f.type === "file" ? Number(f.maxSizeMb) || 20 : undefined,
                             showIf: rule?.length
                                 ? {
                                     match: f.showIf.match === "any" ? "any" : "all",
@@ -569,6 +576,7 @@ export function availableFields(state, index) {
                 return;
             }
             if (s.type === "Serial") add((s.serialField || "serial").trim(), "Serial number", s.name, "text");
+            if (f.type === "file") { add(f.name, f.label, s.name, "text"); return; }
             if (f.type === "daterange") {
                 add(`${f.name}_from`, `${f.label} (from)`, s.name, "date");
                 add(`${f.name}_to`, `${f.label} (to)`, s.name, "date");
@@ -647,6 +655,10 @@ export function stepIssues(st, all, depts = []) {
                     continue;
                 }
                 showIfIssues(st, f, label, out);
+                if (f.type === "file") {
+                    if (!(Number(f.maxFiles) >= 1 && Number(f.maxFiles) <= 10)) out.push(`"${label}": the number of files must be between 1 and 10.`);
+                    if (!(Number(f.maxSizeMb) >= 1 && Number(f.maxSizeMb) <= 50)) out.push(`"${label}": the size limit must be between 1 and 50 MB.`);
+                }
                 if (f.type === "lookup") {
                     const l = f.lookup || {};
                     if (!l.connection) out.push(`"${label}": choose the data source.`);

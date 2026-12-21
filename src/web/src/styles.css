@@ -142,15 +142,15 @@ code {
         background: #475569;
     }
 
-    .sidebar a.nav:hover {
-        background: #1e293b;
-        color: #fff;
-    }
+.sidebar a.nav:hover {
+    background: #1e293b;
+    color: #fff;
+}
 
-    .sidebar a.nav.active {
-        background: var(--primary);
-        color: #fff;
-    }
+.sidebar a.nav.active {
+    background: var(--primary);
+    color: #fff;
+}
 
 .sidebar .grow {
     flex: 1;
@@ -2292,6 +2292,7 @@ button.dangerfill {
             transition-delay: 0s;
             box-shadow: 0 0 40px rgba(0,0,0,.45);
         }
+
         .sidebar .brand .sclose {
             display: grid;
         }
@@ -3152,4 +3153,30 @@ form.ff .ff-optitem input[type] {
 
     .gperson input {
         accent-color: var(--primary);
+    }
+/* ---- file upload fields ---- */
+.ff-files {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin-bottom: 8px;
+}
+
+.ff-file {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 12px;
+    background: #fff;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+}
+
+    .ff-file .fname {
+        flex: 1;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        font-weight: 500;
     }

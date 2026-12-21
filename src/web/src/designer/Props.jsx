@@ -346,7 +346,7 @@ function ShowIfEditor({ f, index, fields, earlier, departments, deptField, patch
     const noun = f.type === "heading" ? "section" : "field";
 
     const above = fields.slice(0, index)
-        .filter((x) => !["heading", "calc", "daterange"].includes(x.type))
+        .filter((x) => !["heading", "calc", "daterange", "file"].includes(x.type))
         .flatMap((x) => x.type === "cascade"
             ? levelChoices(x)
             : [{
@@ -565,6 +565,42 @@ function CascadeEditor({ f, patch, fields, connections = [] }) {
         </>
     );
 }
+const FILE_PRESETS = [
+    ["", "Any standard document (PDF, images, Word, Excel, CSV, text)"],
+    [".pdf", "PDF only"],
+    [".png,.jpg,.jpeg", "Images only (PNG, JPG)"],
+    [".pdf,.png,.jpg,.jpeg", "PDF or image"],
+    [".doc,.docx,.xls,.xlsx,.pdf", "Word, Excel or PDF"],
+    [".xls,.xlsx,.csv", "Excel or CSV"],
+];
+
+function FileEditor({ f, patch }) {
+    const known = FILE_PRESETS.some(([v]) => v === (f.accept || ""));
+    return (
+        <>
+            <label><span>Allowed file types</span>
+                <select value={known ? f.accept || "" : "custom"}
+                    onChange={(e) => e.target.value !== "custom" && patch(f.uid, { accept: e.target.value })}>
+                    {FILE_PRESETS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+                    {!known && <option value="custom">Custom: {f.accept}</option>}
+                </select></label>
+            <div className="dur">
+                <label style={{ flex: 1 }}><span>How many files</span>
+                    <select value={f.maxFiles ?? 1} onChange={(e) => patch(f.uid, { maxFiles: Number(e.target.value) })}>
+                        {[1, 2, 3, 4, 5, 6, 8, 10].map((n) => <option key={n} value={n}>{n === 1 ? "One file" : `Up to ${n}`}</option>)}
+                    </select></label>
+                <label style={{ flex: 1 }}><span>Largest file (MB)</span>
+                    <input type="number" min={1} max={50} value={f.maxSizeMb ?? 20}
+                        onChange={(e) => patch(f.uid, { maxSizeMb: e.target.value })} /></label>
+            </div>
+            <p className="muted small" style={{ margin: 0 }}>
+                The person uploads the file while filling in the form. It is checked for type and size here and again on the server.
+                It shows on the request page, and a “Send to supplier” step with “Attach the files” attaches it.
+                The field saves the file names as <code>{`{{${f.name}}}`}</code>.
+            </p>
+        </>
+    );
+}
 
 function FieldBuilder({ fields, onChange, extra = [], earlier = [], departments = [], deptField = "department", connections = [] }) {
     const [open, setOpen] = useState(null);
@@ -702,6 +738,7 @@ function FieldBuilder({ fields, onChange, extra = [], earlier = [], departments 
                                         </p>
                                     )}
                                     {f.type === "calc" && <CalcEditor f={f} patch={patch} choices={[...extra, ...numericAbove(fields, i)]} />}
+                                    {f.type === "file" && <FileEditor f={f} patch={patch} />}
                                     {f.type === "cascade" && <CascadeEditor f={f} patch={patch} fields={fields} connections={connections} />}
                                     {f.type === "lookup" && <LookupEditor f={f} patch={patch} connections={connections} fields={earlier} />}
 
