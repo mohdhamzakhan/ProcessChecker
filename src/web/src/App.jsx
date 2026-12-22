@@ -15,6 +15,7 @@ import Login from "./pages/Login";
 import Designer from "./designer/Designer";
 import Icon from "./designer/Icon";
 import EmailTemplates from "./pages/EmailTemplates";
+import AuditLog from "./pages/AuditLog";
 
 const Item = ({ to, icon, end, children }) => (
     <NavLink to={to} end={end} className="nav"><Icon name={icon} size={18} />{children}</NavLink>
@@ -74,6 +75,7 @@ export default function App() {
                 {isAdmin && <Item to="/connections" icon="plug">Connections</Item>}
                 {isAdmin && <Item to="/users" icon="users">Users</Item>}
                 {isAdmin && <Item to="/emails" icon="mail">Email log</Item>}
+                {isAdmin && <Item to="/audit" icon="auditlog">Audit Logs</Item>}
 
                 <div className="grow" />
                 <div className="userbox">
@@ -98,6 +100,7 @@ export default function App() {
                     <Route path="/emails/templates" element={isAdmin ? <EmailTemplates /> : <p>Admins only.</p>} />
                     <Route path="/emails" element={isAdmin ? <EmailLog /> : <p>Admins only.</p>} />
                     <Route path="/account" element={<Account />} />
+                    <Route path="/audit" element={isAdmin ? <AuditLog /> : <p>Admins only.</p>} />
                 </Routes>
             </main>
         </div>

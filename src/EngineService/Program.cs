@@ -72,7 +72,7 @@ builder.Services.AddHostedService<PollingWorker>();
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen();
 builder.Services.AddCors(o => o.AddDefaultPolicy(p => p.AllowAnyOrigin().AllowAnyHeader().AllowAnyMethod()));
-
+builder.Services.AddHttpClient<AuditClient>(c => c.BaseAddress = new Uri(builder.Configuration["Services:Gateway"] ?? "http://localhost:5000/"));
 var app = builder.Build();
 SecretCheck.Run(app.Configuration, app.Environment, app.Logger,
     ("Gateway:Key", 24), ("ConnectionStrings:Default", 10));

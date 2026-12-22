@@ -266,6 +266,33 @@ function AgeTool({ detail, onDone }) {
                 </div>
                 {msg && <p className="muted small" style={{ margin: 0 }}>{msg}</p>}
             </div>
+            {isAdmin && <AuditPanel id={id} />}
+        </details>
+    );
+}
+
+function AuditPanel({ id }) {
+    const [rows, setRows] = useState(null);
+    const [error, setError] = useState(null);
+    const load = () => api.get(`/api/audit?target=${id}&pageSize=200`).then((d) => setRows(d.items)).catch(setError);
+    return (
+        <details style={{ marginTop: 14 }} onToggle={(e) => { if (e.currentTarget.open && !rows) load(); }}>
+            <summary>Audit trail (admin)</summary>
+            <ErrorBox error={error} />
+            {rows && rows.length === 0 && <p className="muted small">Nothing recorded for this request yet.</p>}
+            {rows && rows.length > 0 && (
+                <div className="scroll"><table>
+                    <thead><tr><th>When</th><th>Who</th><th>What</th><th>Result</th></tr></thead>
+                    <tbody>
+                        {rows.map((r) => (
+                            <tr key={r.id}>
+                                <td>{fmt(r.at)}</td><td>{r.userEmail || r.userName || "system"}</td>
+                                <td>{r.action}</td><td>{r.outcome}</td>
+                            </tr>
+                        ))}
+                    </tbody>
+                </table></div>
+            )}
         </details>
     );
 }
