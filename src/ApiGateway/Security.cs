@@ -52,10 +52,12 @@ public class TokenService
     {
         var expires = DateTime.Now.AddHours(_hours);
         var claims = new List<Claim>
-    {
-        new("sub", u.Id.ToString()), new("email", u.Email), new("name", u.DisplayName),
-        new("role", u.Role), new("uname", (username ?? u.Email).ToLowerInvariant())
-    };
+        {
+            new("sub", u.Id.ToString()), new("email", u.Email), new("name", u.DisplayName),
+            new("role", u.Role), new("uname", (username ?? u.Email).ToLowerInvariant()),
+            // a Windows (AD) sign-in passes the user name; a local account does not
+            new("src", username == null ? "local" : "ad")
+        };
         foreach (var g in groups ?? Array.Empty<string>()) claims.Add(new Claim("grp", g));
 
         var jwt = new JwtSecurityToken("ProcessChecker", "ProcessChecker", claims,

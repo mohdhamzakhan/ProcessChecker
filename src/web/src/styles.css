@@ -3180,3 +3180,67 @@ form.ff .ff-optitem input[type] {
         white-space: nowrap;
         font-weight: 500;
     }
+/* ---- out of office: choose the places ---- */
+.places {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.placelist {
+    max-height: 280px;
+    overflow: auto;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: #fff;
+    padding: 4px 10px;
+}
+
+    .placelist details {
+        padding: 6px 0;
+        border-bottom: 1px solid var(--line);
+    }
+
+        .placelist details:last-child {
+            border-bottom: 0;
+        }
+
+    .placelist summary {
+        cursor: pointer;
+        list-style: none;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+    }
+
+.placesteps {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 6px 0 2px 26px;
+}
+.placelist summary::after {
+    content: "▾";
+    margin-left: auto;
+    color: var(--muted);
+}
+
+.placelist details[open] > summary::after {
+    content: "▴";
+}
+/* out of office: from and until next to each other on wide screens */
+.drow .twocol {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
+}
+
+@media (max-width: 700px) {
+    .drow .twocol {
+        grid-template-columns: 1fr;
+    }
+}
+
+.placelist {
+    max-height: 420px;
+}

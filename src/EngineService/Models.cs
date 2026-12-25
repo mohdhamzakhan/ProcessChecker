@@ -117,6 +117,21 @@ public record TaskItem(Guid InstanceId, string Title, string ProcessName,
 public record InstanceDetail(InstanceSummary Summary, Dictionary<string, JsonElement> Data,
     List<StepView> Steps, List<string> Observers, List<string> Requesters);
 
+public class AwayRule
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public string Email { get; set; } = "";
+    public string DelegateTo { get; set; } = "";
+    public DateTime FromAt { get; set; }
+    public DateTime ToAt { get; set; }
+    public bool Active { get; set; } = true;
+    public string? Scopes { get; set; }              // JSON list of places. Empty or "[]" = everything
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+}
+
+public record AwayScope(string Process, string? Step);
+public record AwayRuleRequest(string? DelegateTo, DateTime? FromAt, DateTime? ToAt, List<AwayScope>? Scopes, bool? HandOverNow);
+
 public class AwayEntity
 {
     public Guid Id { get; set; } = Guid.NewGuid();

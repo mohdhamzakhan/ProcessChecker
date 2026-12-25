@@ -14,6 +14,7 @@ public class EngineDb : DbContext
     public DbSet<DashboardEntity> Dashboards => Set<DashboardEntity>();
     public DbSet<AwayEntity> Away { get; set; } = null!;
     public DbSet<SerialCounter> Counters => Set<SerialCounter>();
+    public DbSet<AwayRule> AwayRules => Set<AwayRule>();
     protected override void OnModelCreating(ModelBuilder b)
     {
         b.HasDefaultSchema(Environment.GetEnvironmentVariable("ORACLE_SCHEMA") ?? "PROCESSCHECKER");
@@ -124,6 +125,19 @@ public class EngineDb : DbContext
             e.Property(x => x.LastValue).HasColumnName("LAST_VALUE");
             e.Property(x => x.UpdatedAt).HasColumnName("UPDATED_AT");
             e.HasIndex(x => x.ScopeKey).IsUnique();
+        });
+        b.Entity<AwayRule>(e =>
+        {
+            e.ToTable("PC_AWAY_RULES");
+            e.Property(x => x.Id).HasColumnName("ID").ValueGeneratedNever();
+            e.Property(x => x.Email).HasColumnName("EMAIL").HasMaxLength(200);
+            e.Property(x => x.DelegateTo).HasColumnName("DELEGATE_TO").HasMaxLength(200);
+            e.Property(x => x.FromAt).HasColumnName("FROM_AT");
+            e.Property(x => x.ToAt).HasColumnName("TO_AT");
+            e.Property(x => x.Active).HasColumnName("ACTIVE");
+            e.Property(x => x.Scopes).HasColumnName("SCOPES");
+            e.Property(x => x.CreatedAt).HasColumnName("CREATED_AT");
+            e.HasIndex(x => x.Email);
         });
     }
 }

@@ -58,7 +58,7 @@ public class AuditEntry
 
 public record UserInfo(string Email, string Role, bool IsActive);
 
-public record LoginRequest(string? Email, string? Password);
+public record LoginRequest(string Email, string Password, string? Method = null);
 public record CreateUserRequest(string? Email, string? DisplayName, string? Password, string? Role);
 public record UpdateUserRequest(bool? IsActive, string? Role, string? NewPassword);
 public record ChangePasswordRequest(string? CurrentPassword, string? NewPassword);

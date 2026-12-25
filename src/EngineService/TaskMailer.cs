@@ -69,7 +69,7 @@ public class TaskMailer
         if (parsed.Count == 0)
             return StepResult.Fail("Nobody could be assigned: the assignee fields have no valid email address or group.");
 
-        var (list, awayNotes) = await _away.ApplyAsync(parsed, ct);
+        var (list, awayNotes) = await _away.ApplyAsync(parsed, ctx.Instance.ProcessKey, ctx.Step.StepKey, ct);
         ctx.Step.Assignees = Join(list);
 
         // the deadline is saved a moment later, so work it out here for the email

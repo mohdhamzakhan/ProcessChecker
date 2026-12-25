@@ -88,7 +88,7 @@ public class ApprovalHandler : IStepHandler
         if (parsed.Count == 0)
             return StepResult.Fail("No approvers could be resolved from the definition/data.");
 
-        var (approvers, awayNotes) = await _away.ApplyAsync(parsed, ct);
+        var (approvers, awayNotes) = await _away.ApplyAsync(parsed, ctx.Instance.ProcessKey, ctx.Step.StepKey, ct);
         foreach (var a in approvers)
             ctx.Step.Approvals.Add(new StepApproval { StepInstanceId = ctx.Step.Id, Approver = a });
 

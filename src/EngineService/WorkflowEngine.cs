@@ -326,7 +326,7 @@ public class WorkflowEngine
             ? step.Approvals.Where(a => a.Decision == null).Select(a => a.Approver).ToList()
             : TaskMailer.Split(step.Assignees);
 
-        var (targets, _) = await _away.ApplyAsync(TaskMailer.Parse(esc.To.Select(t => data.Render(t))), ct);
+        var (targets, _) = await _away.ApplyAsync(TaskMailer.Parse(esc.To.Select(t => data.Render(t))), inst.ProcessKey, stepKey, ct);
         var action = esc.Action;
 
         if (action == "forward")

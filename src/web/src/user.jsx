@@ -18,8 +18,8 @@ export function UserProvider({ children }) {
         return () => window.removeEventListener("pc-unauthorized", h);
     }, []);
 
-    const login = async (email, password) => {
-        const res = await api.post("/api/auth/login", { email, password });
+    const login = async (email, password, method) => {
+        const res = await api.post("/api/auth/login", { email, password, method });
         setToken(res.token);
         setMe(res.user);
     };

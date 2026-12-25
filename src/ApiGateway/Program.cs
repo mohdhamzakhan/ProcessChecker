@@ -261,6 +261,8 @@ using (var scope = app.Services.CreateScope())
 
 
 app.UseRateLimiter();
+app.UseDefaultFiles();
+app.UseStaticFiles();
 app.UseAuthentication();
 app.UseAuthorization();
 app.Use(async (ctx, next) =>
@@ -309,6 +311,11 @@ static object Dto(UserEntity u) => new
 };
 
 app.MapGet("/api/health", () => Results.Ok(new { status = "ok" }));
+app.MapGet("/api/auth/config", (AdService ad, AdOptions o) => Results.Ok(new
+{
+    adEnabled = ad.Enabled,
+    label = o.Label
+}));
 
 // ---------------------------------------------------------------- login
 app.MapPost("/api/auth/login", async (
@@ -326,8 +333,14 @@ app.MapPost("/api/auth/login", async (
     var ok = false;
     var usedAd = false;
 
-    var local = await db.Users.FirstOrDefaultAsync(
-        u => u.Email == key && u.AuthSource == AuthSources.Local);
+    // "ad" = company account only, "local" = local account only, empty = old behaviour (local first, then AD)
+    var method = (req.Method ?? "").Trim().ToLowerInvariant();
+    var tryLocal = method != "ad";
+    var tryAd = method != "local" && ad.Enabled;
+
+    var local = tryLocal
+        ? await db.Users.FirstOrDefaultAsync(u => u.Email == key && u.AuthSource == AuthSources.Local)
+        : null;
 
     if (local != null)
     {
@@ -342,7 +355,7 @@ app.MapPost("/api/auth/login", async (
                 statusCode: 401);
         }
     }
-    else if (ad.Enabled)
+    else if (tryAd)
     {
         usedAd = true;
 
@@ -476,7 +489,8 @@ app.MapGet("/api/auth/me", (ClaimsPrincipal u) => Results.Ok(new
     name = u.FindFirst("name")?.Value,
     username = u.FindFirst("uname")?.Value,
     groups = u.FindAll("grp").Select(c => c.Value).ToList(),
-    role = u.FindFirst("role")?.Value
+    role = u.FindFirst("role")?.Value,
+    isLocal = u.FindFirst("src")?.Value != "ad"
 })).RequireAuthorization("authenticated");
 
 app.MapPost("/api/auth/change-password", async (ClaimsPrincipal u, ChangePasswordRequest r, GatewayDb db) =>
@@ -719,6 +733,15 @@ app.MapPost("/internal/audit", (HttpContext http, SystemAuditRequest r, AuditQue
 });
 
 app.MapReverseProxy();
+app.MapFallback(async ctx =>
+{
+    if (ctx.Request.Path.StartsWithSegments("/api") || ctx.Request.Path.StartsWithSegments("/internal"))
+    { ctx.Response.StatusCode = 404; return; }
+    var index = Path.Combine(app.Environment.WebRootPath ?? "", "index.html");
+    if (!File.Exists(index)) { ctx.Response.StatusCode = 404; return; }
+    ctx.Response.ContentType = "text/html; charset=utf-8";
+    await ctx.Response.SendFileAsync(index);
+});
 app.Run();
 record DirItem(string email, string name, string username, string source, string kind);
 record ResolveRequest(string[]? Items);

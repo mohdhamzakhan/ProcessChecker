@@ -5,6 +5,7 @@ using Microsoft.EntityFrameworkCore.Storage;
 using Oracle.ManagedDataAccess.Client;
 using ProcessChecker.Contracts;
 using System.Linq.Expressions;
+using System.Text.Json;
 using static EngineService.Access;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -266,67 +267,127 @@ app.MapPost("/api/instances/{id:guid}/steps/{stepKey}/delegate", async (
     return Results.Ok(Mapper.ToDetail(inst));
 });
 
+static object AwayDto(AwayRule a) => new
+{
+    id = a.Id,
+    delegateTo = a.DelegateTo,
+    fromAt = a.FromAt,
+    toAt = a.ToAt,
+    active = a.Active,
+    scopes = AwayService.ReadScopes(a.Scopes)
+};
+
+// checks a rule that someone sends; returns an error text, or the cleaned values
+static (string? Error, string Target, DateTime From, DateTime To, List<AwayScope> Scopes) CheckAway(AwayRuleRequest r, string me)
+{
+    var target = TaskMailer.Parse(new[] { r.DelegateTo }).FirstOrDefault();
+    if (target is null) return ("Choose a person: a valid email address.", "", default, default, new());
+    if (target.StartsWith("group:")) return ("Choose a person, not a group.", "", default, default, new());
+    if (target == me) return ("You cannot choose yourself.", "", default, default, new());
+    if (r.FromAt is null || r.ToAt is null) return ("Give a start and an end.", "", default, default, new());
+
+    var from = AsUtc(r.FromAt.Value);
+    var to = AsUtc(r.ToAt.Value);
+    if (to <= from) return ("The end must be after the start.", "", default, default, new());
+    if (to - from > TimeSpan.FromDays(366)) return ("An absence can last at most one year.", "", default, default, new());
+
+    var scopes = (r.Scopes ?? new List<AwayScope>())
+        .Where(s => !string.IsNullOrWhiteSpace(s.Process))
+        .Select(s => new AwayScope(s.Process.Trim(), string.IsNullOrWhiteSpace(s.Step) ? null : s.Step.Trim()))
+        .Distinct().ToList();
+    if (scopes.Count > 40) return ("Choose at most 40 places.", "", default, default, new());
+    if (scopes.Any(s => s.Process.Length > 100 || (s.Step?.Length ?? 0) > 100)) return ("A process or step name is too long.", "", default, default, new());
+    return (null, target, from, to, scopes);
+}
+
+// hands over the waiting tasks that THIS rule decides (a more specific rule of the same person keeps its own tasks)
+static async Task<int> HandOverNowAsync(EngineDb db, WorkflowEngine engine, string me, Guid ruleId, string target, CancellationToken ct)
+{
+    var now = DateTime.UtcNow;
+    var mine = await db.AwayRules.AsNoTracking()
+        .Where(x => x.Email == me && x.Active && x.FromAt <= now && x.ToAt >= now).ToListAsync(ct);
+    if (!mine.Any(x => x.Id == ruleId)) return 0;                     // the rule has not started yet
+
+    var tasks = new List<(Guid Id, string Process, string Key)>();
+    tasks.AddRange((await db.Approvals.AsNoTracking()
+        .Where(a => a.Decision == null && a.Approver == me && a.Step.Status == StepState.InProgress
+                    && a.Step.Instance.Status == InstanceStatus.Running)
+        .Select(a => new { a.Step.InstanceId, a.Step.Instance.ProcessKey, a.Step.StepKey }).ToListAsync(ct))
+        .Select(x => (x.InstanceId, x.ProcessKey, x.StepKey)));
+    var tag = ";" + me + ";";
+    tasks.AddRange((await db.Steps.AsNoTracking()
+        .Where(s => s.Status == StepState.InProgress && s.Assignees != null && s.Assignees.Contains(tag)
+                    && (s.StepType == StepTypes.Form || s.StepType == StepTypes.Upload)
+                    && s.Instance.Status == InstanceStatus.Running)
+        .Select(s => new { s.InstanceId, s.Instance.ProcessKey, s.StepKey }).ToListAsync(ct))
+        .Select(x => (x.InstanceId, x.ProcessKey, x.StepKey)));
+
+    var handed = 0;
+    foreach (var (iid, process, key) in tasks.Distinct())
+    {
+        if (AwayService.Best(mine, process, key)?.Id != ruleId) continue;
+        try { await engine.DelegateAsync(iid, key, target, me, new[] { me }, ct); handed++; }
+        catch (EngineException) { /* that task could not be handed over: skip it */ }
+        db.ChangeTracker.Clear();
+    }
+    return handed;
+}
+
 app.MapGet("/api/away", async (HttpContext http, EngineDb db, CancellationToken ct) =>
 {
     var me = http.Caller();
     if (me is null) return Results.Json(new { error = "Sign in first." }, statusCode: 401);
-    var a = await db.Away.AsNoTracking().FirstOrDefaultAsync(x => x.Email == me, ct);
-    return Results.Ok(a is null ? null : new { delegateTo = a.DelegateTo, fromAt = a.FromAt, toAt = a.ToAt, active = a.Active });
+    var rules = await db.AwayRules.AsNoTracking().Where(x => x.Email == me).OrderBy(x => x.FromAt).ToListAsync(ct);
+    return Results.Ok(rules.Select(AwayDto));
 });
 
-app.MapPut("/api/away", async (HttpContext http, AwayRequest r, EngineDb db, WorkflowEngine engine, CancellationToken ct) =>
+app.MapPost("/api/away", async (HttpContext http, AwayRuleRequest r, EngineDb db, WorkflowEngine engine, CancellationToken ct) =>
 {
     var me = http.Caller();
     if (me is null) return Results.Json(new { error = "Sign in first." }, statusCode: 401);
+    var c = CheckAway(r, me);
+    if (c.Error != null) return Results.BadRequest(new { error = c.Error });
+    if (await db.AwayRules.CountAsync(x => x.Email == me, ct) >= 20)
+        return Results.BadRequest(new { error = "You can have at most 20 rules. Remove one you no longer need." });
 
-    var target = TaskMailer.Parse(new[] { r.DelegateTo }).FirstOrDefault();
-    if (target is null) return Results.BadRequest(new { error = "Choose a person: a valid email address or a group." });
-    if (target == me) return Results.BadRequest(new { error = "You cannot choose yourself." });
-    if (r.FromAt is null || r.ToAt is null) return Results.BadRequest(new { error = "Give a start and an end." });
-
-    var from = AsUtc(r.FromAt.Value);
-    var to = AsUtc(r.ToAt.Value);
-    if (to <= from) return Results.BadRequest(new { error = "The end must be after the start." });
-    if (to - from > TimeSpan.FromDays(366)) return Results.BadRequest(new { error = "An absence can last at most one year." });
-
-    var row = await db.Away.FirstOrDefaultAsync(x => x.Email == me, ct);
-    if (row is null) db.Away.Add(row = new AwayEntity { Email = me });
-    row.DelegateTo = target; row.FromAt = from; row.ToAt = to; row.Active = true;
+    var rule = new AwayRule
+    {
+        Email = me,
+        DelegateTo = c.Target,
+        FromAt = c.From,
+        ToAt = c.To,
+        Scopes = c.Scopes.Count == 0 ? null : JsonSerializer.Serialize(c.Scopes, new JsonSerializerOptions(JsonSerializerDefaults.Web))
+    };
+    db.AwayRules.Add(rule);
     await db.SaveChangesAsync(ct);
 
-    var handed = 0;
-    if (r.HandOverNow == true)
-    {
-        var tag = ";" + me + ";";
-        var pairs = new List<(Guid Id, string Key)>();
-        pairs.AddRange((await db.Approvals.AsNoTracking()
-            .Where(a => a.Decision == null && a.Approver == me && a.Step.Status == StepState.InProgress
-                        && a.Step.Instance.Status == InstanceStatus.Running)
-            .Select(a => new { a.Step.InstanceId, a.Step.StepKey }).ToListAsync(ct))
-            .Select(x => (x.InstanceId, x.StepKey)));
-        pairs.AddRange((await db.Steps.AsNoTracking()
-            .Where(s => s.Status == StepState.InProgress && s.Assignees != null && s.Assignees.Contains(tag)
-                        && (s.StepType == StepTypes.Form || s.StepType == StepTypes.Upload)
-                        && s.Instance.Status == InstanceStatus.Running)
-            .Select(s => new { s.InstanceId, s.StepKey }).ToListAsync(ct))
-            .Select(x => (x.InstanceId, x.StepKey)));
-
-        foreach (var (iid, key) in pairs.Distinct())
-        {
-            try { await engine.DelegateAsync(iid, key, target, me, new[] { me }, ct); handed++; }
-            catch (EngineException) { /* that task could not be handed over: skip it */ }
-            db.ChangeTracker.Clear();
-        }
-    }
-    return Results.Ok(new { handedOver = handed });
+    var handed = r.HandOverNow == true ? await HandOverNowAsync(db, engine, me, rule.Id, c.Target, ct) : 0;
+    return Results.Ok(new { id = rule.Id, handedOver = handed });
 });
 
-app.MapDelete("/api/away", async (HttpContext http, EngineDb db, CancellationToken ct) =>
+app.MapPut("/api/away/{id:guid}", async (HttpContext http, Guid id, AwayRuleRequest r, EngineDb db, WorkflowEngine engine, CancellationToken ct) =>
 {
     var me = http.Caller();
     if (me is null) return Results.Json(new { error = "Sign in first." }, statusCode: 401);
-    var row = await db.Away.FirstOrDefaultAsync(x => x.Email == me, ct);
-    if (row is not null) { db.Away.Remove(row); await db.SaveChangesAsync(ct); }
+    var rule = await db.AwayRules.FirstOrDefaultAsync(x => x.Id == id && x.Email == me, ct);
+    if (rule is null) return Results.NotFound();
+    var c = CheckAway(r, me);
+    if (c.Error != null) return Results.BadRequest(new { error = c.Error });
+
+    rule.DelegateTo = c.Target; rule.FromAt = c.From; rule.ToAt = c.To; rule.Active = true;
+    rule.Scopes = c.Scopes.Count == 0 ? null : JsonSerializer.Serialize(c.Scopes, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+    await db.SaveChangesAsync(ct);
+
+    var handed = r.HandOverNow == true ? await HandOverNowAsync(db, engine, me, id, c.Target, ct) : 0;
+    return Results.Ok(new { id, handedOver = handed });
+});
+
+app.MapDelete("/api/away/{id:guid}", async (HttpContext http, Guid id, EngineDb db, CancellationToken ct) =>
+{
+    var me = http.Caller();
+    if (me is null) return Results.Json(new { error = "Sign in first." }, statusCode: 401);
+    var rule = await db.AwayRules.FirstOrDefaultAsync(x => x.Id == id && x.Email == me, ct);
+    if (rule is not null) { db.AwayRules.Remove(rule); await db.SaveChangesAsync(ct); }
     return Results.NoContent();
 });
 
@@ -744,4 +805,11 @@ static async Task EnsureObjectsAsync(EngineDb db, System.Data.Common.DbConnectio
                  "LAST_VALUE NUMBER(19) NOT NULL, UPDATED_AT TIMESTAMP(7) NOT NULL, CONSTRAINT PC_COUNTERS_PK PRIMARY KEY (ID))");
     if (!await DbObjects.IndexExistsAsync(conn, "PC_COUNTERS_KEY_UX"))
         await Do($"CREATE UNIQUE INDEX {s}.PC_COUNTERS_KEY_UX ON {s}.PC_COUNTERS (SCOPE_KEY)");
+    if (!await DbObjects.TableExistsAsync(conn, "PC_AWAY_RULES"))
+    {
+        await Do($"CREATE TABLE {s}.PC_AWAY_RULES (ID RAW(16) NOT NULL, EMAIL NVARCHAR2(200) NOT NULL, DELEGATE_TO NVARCHAR2(200) NOT NULL, " +
+                 "FROM_AT TIMESTAMP(7) NOT NULL, TO_AT TIMESTAMP(7) NOT NULL, ACTIVE NUMBER(1) NOT NULL, SCOPES NCLOB, " +
+                 "CREATED_AT TIMESTAMP(7) NOT NULL, CONSTRAINT PC_AWAY_RULES_PK PRIMARY KEY (ID))");
+        await Do($"CREATE INDEX {s}.PC_AWAY_RULES_EMAIL ON {s}.PC_AWAY_RULES (EMAIL)");
+    }
 }

@@ -234,7 +234,7 @@ function StepAction({ detail, step, user, ids, isAdmin, isStarter, canWork, onDo
 }
 
 /** Testing only (needs Testing:Enabled on the engine): makes a waiting step look older and runs the escalation check. */
-function AgeTool({ detail, onDone }) {
+function AgeTool({ detail, onDone, isAdmin }) {
     const waiting = detail.steps.filter((x) => x.status === "InProgress");
     const [key, setKey] = useState("");
     const [hours, setHours] = useState(30);
@@ -266,7 +266,7 @@ function AgeTool({ detail, onDone }) {
                 </div>
                 {msg && <p className="muted small" style={{ margin: 0 }}>{msg}</p>}
             </div>
-            {isAdmin && <AuditPanel id={id} />}
+            {isAdmin && <AuditPanel id={detail.summary.id} />}
         </details>
     );
 }
@@ -424,7 +424,7 @@ export default function InstanceDetail() {
                     isAdmin={isAdmin} isStarter={isStarter} canWork={canWork} onDone={(d) => setDetail(d)} />
             ))}
             {canCancel && <button className="secondary" onClick={cancel}>Cancel request</button>}
-            {isAdmin && <AgeTool detail={detail} onDone={load} />}
+            {isAdmin && <AgeTool detail={detail} onDone={load} isAdmin={isAdmin} />}
             <h3>Step history</h3>
             <div className="scroll">
                 <table>
